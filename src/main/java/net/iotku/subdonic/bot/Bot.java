@@ -22,9 +22,12 @@ import reactor.core.publisher.Mono;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.Arrays;
-import java.util.Optional;
 
-import net.iotku.subdonic.ApiClient.Status;
+import net.iotku.subdonic.ApiClient.Search;
+import net.iotku.subdonic.ApiClient.Stream;
+import net.iotku.subdonic.api.v1.dto.DiscordGuild;
+import net.iotku.subdonic.status.GuildRegistry;
+import net.iotku.subdonic.subsonic.SubsonicService;
 
 
 @Component
@@ -37,20 +40,28 @@ public class Bot {
     private static GatewayDiscordClient client;
     private Long ownerId; // The owner of the bot according to Discord
     private final String DISCORD_TOKEN;
+    private final SubsonicService subsonic;
+    private final GuildRegistry guildRegistry;
 
-    public Bot(@Value("${discord.token}") String token) {
+    public Bot(@Value("${discord.token}") String token, SubsonicService subsonic, GuildRegistry guildRegistry) {
         this.commands = new Commands(this);
         this.DISCORD_TOKEN = token;
+        this.subsonic = subsonic;
+        this.guildRegistry = guildRegistry;
+        // Subsonic is only reached in-process, never over our web API, so its endpoints/credentials stay private
+        Search.init(subsonic);
+        Stream.init(subsonic);
     }
 
-    // NOTE: We use this EventListener so we ensure that our webserver is ready before starting the bot
-    //       If not, we would have failures updating the status API endpoints
+    // NOTE: We use this EventListener so the rest of the application is fully started before the bot logs in
     @EventListener(ApplicationReadyEvent.class)
     private void init() {
         if (DISCORD_TOKEN == null) { // This should only be null when testing
             System.err.println("DISCORD_TOKEN was null: (!) NOT STARTING BOT (!), hopefully we're running tests...");
             return;
         }
+
+        subsonic.testConnection(); // logs whether the Subsonic server is reachable
 
         // NOTE: Must have "Message Content Intent" enabled in developer dev portal bot settings
         client = DiscordClient.create(DISCORD_TOKEN)
@@ -67,47 +78,51 @@ public class Bot {
         client.on(ReadyEvent.class).subscribe(event -> logger.info("Discord client is ready"));
 
         client.on(GuildCreateEvent.class).subscribe(event -> {
-            logger.info(event.getGuild().toString());
-            try {
-                Status.addGuild(event.getGuild());
-            } catch (IOException | InterruptedException e) {
-                System.out.println("Failed to add guild status" + e);
-            }
+            logger.info("In guild: {} | {}", event.getGuild().getId().asString(), event.getGuild().getName());
+            guildRegistry.upsert(DiscordGuild.fromNativeGuild(event.getGuild()));
         });
 
-        client.on(GuildDeleteEvent.class).subscribe(guildDeleteEvent -> {
-            logger.info("Removed from guild: {} | {}", guildDeleteEvent.getGuildId(), guildDeleteEvent.getGuild());
-            try {
-                if (guildDeleteEvent.getGuild().isPresent()) {
-                    Status.removeGuild(guildDeleteEvent.getGuild().get());
-                }
-            } catch (IOException | InterruptedException e) {
-                System.out.println("Failed to remove guild status" + e);
+        client.on(GuildDeleteEvent.class).subscribe(event -> {
+            if (event.isUnavailable()) { // Discord outage, not a removal; GUILD_CREATE follows when it recovers
+                logger.info("Guild unavailable: {}", event.getGuildId().asString());
+                return;
             }
+            logger.info("Removed from guild: {}", event.getGuildId().asString());
+            guildRegistry.remove(event.getGuildId().asString());
         });
 
         // React to command chat messages
+        // NOTE: Each command runs in its own error boundary. An error escaping into this flatMap would terminate
+        //       the MessageCreateEvent subscription, and the bot would silently stop responding to all commands.
         client.getEventDispatcher().on(MessageCreateEvent.class)
-                .flatMap(event -> {
-                    String content = event.getMessage().getContent();
-                    if (!commands.isCommand(event)) return Mono.empty(); // exit early
+                .flatMap(event -> Mono.defer(() -> handleCommand(event))
+                        .onErrorResume(e -> {
+                            logger.error("Command failed for message: {}", event.getMessage().getContent(), e);
+                            return Mono.empty();
+                        }))
+                .subscribe();
+    }
 
-                    // args[0] is the command
-                    String[] args = commands.stripCommandPrefixOrMentions(event).trim().split("\\s+");
-                    if (args.length == 0) return Mono.empty();
+    private Mono<Void> handleCommand(MessageCreateEvent event) {
+        if (!commands.isCommand(event)) return Mono.empty(); // exit early
 
-                    String[] cmdArgs = Arrays.copyOfRange(args, 1, args.length);
-                    logger.info("Attempting to run command: {}", Arrays.toString(args));
-                    return Optional.ofNullable(Commands.get(args[0].toLowerCase()))
-                            .map(command -> {
-                                try {
-                                    return command.execute(event, cmdArgs);
-                                } catch (IOException | InterruptedException e) {
-                                    throw new RuntimeException(e);
-                                }
-                            })
-                            .orElse(Mono.empty()); // TODO: Maybe add some user feedback that the command was not found
-                }).subscribe();
+        // args[0] is the command
+        String[] args = commands.stripCommandPrefixOrMentions(event).trim().split("\\s+");
+        if (args.length == 0) return Mono.empty();
+
+        Command command = Commands.get(args[0].toLowerCase());
+        if (command == null) return Mono.empty(); // TODO: Maybe add some user feedback that the command was not found
+
+        String[] cmdArgs = Arrays.copyOfRange(args, 1, args.length);
+        logger.info("Attempting to run command: {}", Arrays.toString(args));
+        try {
+            return command.execute(event, cmdArgs);
+        } catch (IOException e) {
+            return Mono.error(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return Mono.error(e);
+        }
     }
 
     private void fetchOwnerId() {

@@ -1,46 +1,31 @@
 package net.iotku.subdonic.api.v1;
 
-import org.springframework.web.bind.annotation.*;
 import net.iotku.subdonic.api.v1.dto.DiscordGuild;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
+import net.iotku.subdonic.status.GuildRegistry;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
 
+import java.util.Collection;
+
+/**
+ * Read-only status endpoints. The bot updates {@link GuildRegistry} in-process, so nothing here accepts writes.
+ */
 @RestController
 @RequestMapping("/api/v1/status")
 public class StatusController {
-    Set<DiscordGuild> activeServers = ConcurrentHashMap.newKeySet();
+    private final GuildRegistry guildRegistry;
 
-    /**
-     * Add server to activeServer list
-     * @return true if successful
-     */
-    @PutMapping("/guild/add")
-    public boolean add(@RequestBody DiscordGuild guildDTO) {
-        if (guildDTO == null) {
-            System.out.println("JSON deserialization failed.");
-            return false;
-        }
-
-        return activeServers.add(guildDTO);
-    }
-
-    @PutMapping("/guild/remove")
-    public boolean remove(@RequestBody DiscordGuild guildDTO) {
-        if (guildDTO == null) {
-            System.out.println("JSON deserialization failed.");
-            return false;
-        }
-
-        return activeServers.remove(guildDTO);
+    public StatusController(GuildRegistry guildRegistry) {
+        this.guildRegistry = guildRegistry;
     }
 
     /**
-     * List 'active' DiscordGuild(s)
+     * List the guilds the bot is currently in
      * @return JSON list of DiscordGuild
      */
     @GetMapping("/guild/list")
-    public Set<DiscordGuild> list() {
-        return activeServers;
+    public Collection<DiscordGuild> list() {
+        return guildRegistry.list();
     }
-
 }
