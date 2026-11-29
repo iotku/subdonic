@@ -11,7 +11,6 @@ import discord4j.core.object.entity.Member;
 import discord4j.core.object.entity.PartialMember;
 import discord4j.core.spec.EmbedCreateSpec;
 import discord4j.core.spec.MessageCreateSpec;
-import discord4j.voice.VoiceConnection;
 
 import java.io.IOException;
 import java.util.stream.Collectors;
@@ -140,8 +139,7 @@ public class Commands {
             GuildAudioManager manager = GuildAudioManager.of(ctx.guildId());
 
             manager.setLastTextChannel(ctx.channelId());
-            return Mono.justOrEmpty(manager.getConnection())
-                    .flatMap(VoiceConnection::disconnect)
+            return manager.disconnect()
                     .then(event.getMessage()
                             .getChannel()
                             .flatMap(ch -> ch.createMessage("Disconnected from voice channel.")))
@@ -450,6 +448,14 @@ public class Commands {
                                 .flatMap(PartialMember::getVoiceState)
                                 .flatMap(VoiceState::getChannel)
                                 .flatMap(botChannel -> {
+                                    // Discord shows the bot in a channel this process has no connection to (stale,
+                                    // e.g. from before a restart), so audio wouldn't play: join the user's channel.
+                                    if (!GuildAudioManager.hasConnection(guildId)) {
+                                        log.info("Bot shown in voice channel {} without a live connection, joining {}",
+                                                botChannel.getId().asString(), userChannel.getId().asString());
+                                        return GuildAudioManager.of(guildId).joinAndTrack(userChannel).thenReturn(true);
+                                    }
+
                                     if (botChannel.getId().equals(userChannel.getId())) { // bot in same channel
                                         return Mono.just(true);
                                     }
@@ -461,7 +467,7 @@ public class Commands {
                                             .then(Mono.just(false));
                                 })
                                 // bot not in any channel, Join User's channel
-                                .switchIfEmpty(GuildAudioManager.of(guildId).joinAndTrack(userChannel).thenReturn(true))
+                                .switchIfEmpty(Mono.defer(() -> GuildAudioManager.of(guildId).joinAndTrack(userChannel).thenReturn(true)))
                         )
                 ).switchIfEmpty(Mono.defer(() -> { // user is not in a voice channel
                     log.info("{} not in a voice channel, don't run command.",

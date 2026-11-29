@@ -7,6 +7,7 @@ import discord4j.core.event.domain.guild.GuildCreateEvent;
 import discord4j.core.event.domain.guild.GuildDeleteEvent;
 import discord4j.core.event.domain.lifecycle.ReadyEvent;
 import discord4j.core.event.domain.message.MessageCreateEvent;
+import discord4j.core.object.VoiceState;
 import discord4j.discordjson.json.ApplicationInfoData;
 import discord4j.discordjson.possible.Possible;
 import discord4j.gateway.intent.Intent;
@@ -15,6 +16,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.ContextClosedEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
@@ -34,10 +36,11 @@ import net.iotku.subdonic.subsonic.SubsonicService;
 @SuppressWarnings("unused") // SpringBoot loads this via the @Component annotation
 public class Bot {
     private static final int MAX_RETRY = 5; // Most times we should attempt to repeat a network action
+    private static final Duration SHUTDOWN_TIMEOUT = Duration.ofSeconds(5); // within docker stop's 10s grace period
     private static final Logger logger = LoggerFactory.getLogger(Bot.class);
     private final Commands commands;
 
-    private static GatewayDiscordClient client;
+    private static volatile GatewayDiscordClient client;
     private Long ownerId; // The owner of the bot according to Discord
     private final String DISCORD_TOKEN;
     private final SubsonicService subsonic;
@@ -80,6 +83,7 @@ public class Bot {
         client.on(GuildCreateEvent.class).subscribe(event -> {
             logger.info("In guild: {} | {}", event.getGuild().getId().asString(), event.getGuild().getName());
             guildRegistry.upsert(DiscordGuild.fromNativeGuild(event.getGuild()));
+            leaveStaleVoiceChannel(event);
         });
 
         client.on(GuildDeleteEvent.class).subscribe(event -> {
@@ -101,6 +105,47 @@ public class Bot {
                             return Mono.empty();
                         }))
                 .subscribe();
+    }
+
+    /**
+     * If Discord still shows the bot in a voice channel this process never joined (e.g. left over from before a
+     * restart or crash), leave it. Otherwise the bot lingers there, silent, until Discord times it out.
+     */
+    private void leaveStaleVoiceChannel(GuildCreateEvent event) {
+        Snowflake guildId = event.getGuild().getId();
+        if (GuildAudioManager.hasConnection(guildId)) return; // a live connection of ours, not stale
+
+        Snowflake selfId = event.getClient().getSelfId();
+        event.getGuild().getVoiceStates()
+                .filter(state -> state.getUserId().equals(selfId))
+                .next()
+                .flatMap(VoiceState::getChannel)
+                .flatMap(channel -> {
+                    logger.info("Leaving stale voice channel {} in guild {}", channel.getId().asString(), guildId.asString());
+                    return channel.sendDisconnectVoiceState();
+                })
+                .subscribe(null, e -> logger.warn("Failed to leave stale voice channel in guild {}: {}",
+                        guildId.asString(), e.getMessage()));
+    }
+
+    /**
+     * Leave voice channels and log out on a planned shutdown (e.g. SIGTERM from {@code docker stop}). Without an
+     * explicit disconnect Discord keeps showing the bot in the channel until it times out.
+     */
+    @EventListener(ContextClosedEvent.class)
+    private void shutdown() {
+        if (client == null) return;
+
+        logger.info("Shutting down: leaving voice channels and logging out of Discord");
+        GuildAudioManager.disconnectAll()
+                .then(client.logout())
+                .timeout(SHUTDOWN_TIMEOUT)
+                .onErrorResume(e -> {
+                    logger.warn("Clean Discord shutdown failed: {}", e.toString());
+                    return Mono.empty();
+                })
+                .block();
+        client = null;
     }
 
     private Mono<Void> handleCommand(MessageCreateEvent event) {

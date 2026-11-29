@@ -17,6 +17,7 @@ import net.iotku.subdonic.api.v1.dto.Song;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.core.Disposable;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.net.URLEncoder;
@@ -35,7 +36,7 @@ public class GuildAudioManager {
     private final AudioPlayer player;
     private final AudioTrackScheduler scheduler;
     private final LavaPlayerAudioProvider provider;
-    private VoiceConnection voiceConnection;
+    private volatile VoiceConnection voiceConnection; // null when not connected (cleared when the bot leaves)
     private final Snowflake guildId;
     private Snowflake lastTextChannel; // store last channel a command came from
     private Snowflake preferredTextChannel; // e.g. a bot-only channel
@@ -189,6 +190,9 @@ public class GuildAudioManager {
                                     Disposable l = listenerRef.getAndSet(null);
                                     if (l != null && !l.isDisposed()) l.dispose();
 
+                                    // Forget the connection, unless a newer one already replaced it
+                                    if (voiceConnection == conn) voiceConnection = null;
+
                                     log.info("Bot left channel, cleaned up listener and timers");
                                     return Mono.empty();
                                 }
@@ -216,6 +220,40 @@ public class GuildAudioManager {
 
                     return Mono.just(conn);
                 });
+    }
+
+    /**
+     * Leave the voice channel, if connected. Discord4J's disconnect also tells Discord the bot left, so it doesn't
+     * linger in the channel.
+     * @return a {@code Mono} that completes once disconnected
+     */
+    public Mono<Void> disconnect() {
+        VoiceConnection conn = voiceConnection;
+        voiceConnection = null;
+        return conn == null ? Mono.empty() : conn.disconnect();
+    }
+
+    /**
+     * Leave every voice channel the bot is connected to, e.g. before shutting down.
+     * @return a {@code Mono} that completes once every guild has been disconnected (failures are logged, not thrown)
+     */
+    public static Mono<Void> disconnectAll() {
+        return Flux.fromIterable(MANAGERS.values())
+                .flatMap(manager -> manager.disconnect()
+                        .onErrorResume(e -> {
+                            log.warn("Failed to disconnect from voice in guild {}: {}", manager.guildId.asString(), e.getMessage());
+                            return Mono.empty();
+                        }))
+                .then();
+    }
+
+    /**
+     * Whether this process holds a voice connection for the guild. Discord may still show the bot in a channel
+     * without one, e.g. left over from before a restart.
+     */
+    public static boolean hasConnection(Snowflake guildId) {
+        GuildAudioManager manager = MANAGERS.get(guildId);
+        return manager != null && manager.voiceConnection != null;
     }
 
     // getters
