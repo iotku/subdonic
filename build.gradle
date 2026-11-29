@@ -25,6 +25,10 @@ configurations.configureEach {
 			details.useVersion('4.2.21.Final')
 			details.because('Security fixes in 4.2.21.Final (Boot 4.2.0 manages 4.2.20.Final)')
 		}
+		if (details.requested.group == 'org.jsoup' && details.requested.name == 'jsoup') {
+			details.useVersion('1.24.1')
+			details.because('Security fixes in 1.24.1 (lavaplayer 2.2.7 pulls 1.16.1)')
+		}
 	}
 }
 
