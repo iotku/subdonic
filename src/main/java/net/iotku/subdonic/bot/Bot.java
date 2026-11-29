@@ -23,9 +23,10 @@ import java.io.IOException;
 import java.time.Duration;
 import java.util.Arrays;
 
-import net.iotku.subdonic.ApiClient.Status;
 import net.iotku.subdonic.ApiClient.Search;
 import net.iotku.subdonic.ApiClient.Stream;
+import net.iotku.subdonic.api.v1.dto.DiscordGuild;
+import net.iotku.subdonic.status.GuildRegistry;
 import net.iotku.subdonic.subsonic.SubsonicService;
 
 
@@ -40,18 +41,19 @@ public class Bot {
     private Long ownerId; // The owner of the bot according to Discord
     private final String DISCORD_TOKEN;
     private final SubsonicService subsonic;
+    private final GuildRegistry guildRegistry;
 
-    public Bot(@Value("${discord.token}") String token, SubsonicService subsonic) {
+    public Bot(@Value("${discord.token}") String token, SubsonicService subsonic, GuildRegistry guildRegistry) {
         this.commands = new Commands(this);
         this.DISCORD_TOKEN = token;
         this.subsonic = subsonic;
+        this.guildRegistry = guildRegistry;
         // Subsonic is only reached in-process, never over our web API, so its endpoints/credentials stay private
         Search.init(subsonic);
         Stream.init(subsonic);
     }
 
-    // NOTE: We use this EventListener so we ensure that our webserver is ready before starting the bot
-    //       If not, we would have failures updating the status API endpoints
+    // NOTE: We use this EventListener so the rest of the application is fully started before the bot logs in
     @EventListener(ApplicationReadyEvent.class)
     private void init() {
         if (DISCORD_TOKEN == null) { // This should only be null when testing
@@ -76,23 +78,17 @@ public class Bot {
         client.on(ReadyEvent.class).subscribe(event -> logger.info("Discord client is ready"));
 
         client.on(GuildCreateEvent.class).subscribe(event -> {
-            logger.info(event.getGuild().toString());
-            try {
-                Status.addGuild(event.getGuild());
-            } catch (IOException | InterruptedException e) {
-                System.out.println("Failed to add guild status" + e);
-            }
+            logger.info("In guild: {} | {}", event.getGuild().getId().asString(), event.getGuild().getName());
+            guildRegistry.upsert(DiscordGuild.fromNativeGuild(event.getGuild()));
         });
 
-        client.on(GuildDeleteEvent.class).subscribe(guildDeleteEvent -> {
-            logger.info("Removed from guild: {} | {}", guildDeleteEvent.getGuildId(), guildDeleteEvent.getGuild());
-            try {
-                if (guildDeleteEvent.getGuild().isPresent()) {
-                    Status.removeGuild(guildDeleteEvent.getGuild().get());
-                }
-            } catch (IOException | InterruptedException e) {
-                System.out.println("Failed to remove guild status" + e);
+        client.on(GuildDeleteEvent.class).subscribe(event -> {
+            if (event.isUnavailable()) { // Discord outage, not a removal; GUILD_CREATE follows when it recovers
+                logger.info("Guild unavailable: {}", event.getGuildId().asString());
+                return;
             }
+            logger.info("Removed from guild: {}", event.getGuildId().asString());
+            guildRegistry.remove(event.getGuildId().asString());
         });
 
         // React to command chat messages

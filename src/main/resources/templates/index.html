@@ -18,9 +18,14 @@
     function renderGuildList(responseText) {
       const guilds = JSON.parse(responseText);
       const list = document.getElementById("guilds");
-      list.innerHTML = guilds.map(g =>
-        `<li><strong>${g.name}</strong> — ${g.memberCount} members</li>`
-      ).join("");
+      // Build nodes with textContent: guild names are user-controlled, so never interpolate them into HTML
+      list.replaceChildren(...guilds.map(g => {
+        const li = document.createElement("li");
+        const name = document.createElement("strong");
+        name.textContent = g.name;
+        li.append(name, ` — ${g.memberCount} members`);
+        return li;
+      }));
     }
 </script>
 <script src="https://cdn.jsdelivr.net/npm/htmx.org@2.0.8/dist/htmx.min.js"></script>
