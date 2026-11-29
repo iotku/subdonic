@@ -29,6 +29,10 @@ configurations.configureEach {
 			details.useVersion('1.24.1')
 			details.because('Security fixes in 1.24.1 (lavaplayer 2.2.7 pulls 1.16.1)')
 		}
+		if (details.requested.group == 'io.projectreactor.addons' && details.requested.name == 'reactor-extra') {
+			details.useVersion('3.6.2')
+			details.because('discord4j 3.3.4 needs reactor.retry, removed in reactor-extra 3.7.0 (Boot 4.2.0 / reactor-bom 2026.0.0)')
+		}
 	}
 }
 
