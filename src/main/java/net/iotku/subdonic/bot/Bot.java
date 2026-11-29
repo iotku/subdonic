@@ -23,9 +23,10 @@ import java.io.IOException;
 import java.time.Duration;
 import java.util.Arrays;
 
-import net.beardbot.subsonic.client.Subsonic;
 import net.iotku.subdonic.ApiClient.Status;
+import net.iotku.subdonic.ApiClient.Search;
 import net.iotku.subdonic.ApiClient.Stream;
+import net.iotku.subdonic.subsonic.SubsonicService;
 
 
 @Component
@@ -38,11 +39,15 @@ public class Bot {
     private static GatewayDiscordClient client;
     private Long ownerId; // The owner of the bot according to Discord
     private final String DISCORD_TOKEN;
+    private final SubsonicService subsonic;
 
-    public Bot(@Value("${discord.token}") String token, Subsonic subsonic) {
+    public Bot(@Value("${discord.token}") String token, SubsonicService subsonic) {
         this.commands = new Commands(this);
         this.DISCORD_TOKEN = token;
-        Stream.init(subsonic); // stream URLs are resolved in-process so credentials never leave the JVM
+        this.subsonic = subsonic;
+        // Subsonic is only reached in-process, never over our web API, so its endpoints/credentials stay private
+        Search.init(subsonic);
+        Stream.init(subsonic);
     }
 
     // NOTE: We use this EventListener so we ensure that our webserver is ready before starting the bot
@@ -53,6 +58,8 @@ public class Bot {
             System.err.println("DISCORD_TOKEN was null: (!) NOT STARTING BOT (!), hopefully we're running tests...");
             return;
         }
+
+        subsonic.testConnection(); // logs whether the Subsonic server is reachable
 
         // NOTE: Must have "Message Content Intent" enabled in developer dev portal bot settings
         client = DiscordClient.create(DISCORD_TOKEN)

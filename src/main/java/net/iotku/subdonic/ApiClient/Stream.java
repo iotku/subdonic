@@ -1,7 +1,7 @@
 package net.iotku.subdonic.ApiClient;
 
-import net.beardbot.subsonic.client.Subsonic;
 import net.iotku.subdonic.api.v1.dto.Song;
+import net.iotku.subdonic.subsonic.SubsonicService;
 
 /**
  * Resolves the direct Subsonic stream URL for a song, in-process.
@@ -11,22 +11,19 @@ import net.iotku.subdonic.api.v1.dto.Song;
  * so it must never leave this process (e.g. via an HTTP endpoint or a log line).
  */
 public class Stream {
-    private static volatile Subsonic subsonic;
+    private static volatile SubsonicService service;
 
     private Stream() {}
 
-    public static void init(Subsonic client) {
-        subsonic = client;
+    public static void init(SubsonicService subsonicService) {
+        service = subsonicService;
     }
 
     public static String getStreamUrl(Song song) {
-        Subsonic client = subsonic;
-        if (client == null) {
-            throw new IllegalStateException("Stream not initialised with a Subsonic client");
+        SubsonicService s = service;
+        if (s == null) {
+            throw new IllegalStateException("Stream not initialised with a SubsonicService");
         }
-        // ! NOTE: spaces in the URL (e.g. from the subsonic client name) will DOOM YOU !
-        return client.media().stream(song.id()).getUrl()
-                .toString()
-                .replace(" ", "%20");
+        return s.streamUrl(song);
     }
 }
