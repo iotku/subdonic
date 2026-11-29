@@ -1,5 +1,5 @@
 # Build
-FROM gradle:9.5.1-jdk21 AS builder
+FROM gradle:9.9.2-jdk21 AS builder
 WORKDIR /app
 COPY . .
 RUN gradle build -x test --no-daemon
