@@ -28,8 +28,10 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 
 public class GuildAudioManager {
     private static final AudioPlayerManager PLAYER_MANAGER;
@@ -223,14 +225,27 @@ public class GuildAudioManager {
     }
 
     /**
-     * Leave the voice channel, if connected. Discord4J's disconnect also tells Discord the bot left, so it doesn't
-     * linger in the channel.
-     * @return a {@code Mono} that completes once disconnected
+     * Leave the voice channel, if connected: tell Discord the bot left (so it doesn't linger in the channel), then
+     * close the voice connection.
+     * <p>
+     * The leave is only queued for the gateway, so callers about to log out must wait for Discord to confirm it
+     * (see {@code Bot#shutdown}); logging out straight away can drop it.
+     * @return a {@code Mono} that completes once the leave is queued and the voice connection closed
      */
     public Mono<Void> disconnect() {
         VoiceConnection conn = voiceConnection;
         voiceConnection = null;
-        return conn == null ? Mono.empty() : conn.disconnect();
+        if (conn == null) return Mono.empty();
+
+        Mono<Void> leave = conn.getChannelId()
+                .flatMap(channelId -> Bot.getClient().getChannelById(channelId))
+                .ofType(AudioChannel.class)
+                .flatMap(AudioChannel::sendDisconnectVoiceState)
+                .onErrorResume(e -> {
+                    log.warn("Failed to send voice leave in guild {}: {}", guildId.asString(), e.getMessage());
+                    return Mono.empty();
+                });
+        return leave.then(conn.disconnect());
     }
 
     /**
@@ -245,6 +260,16 @@ public class GuildAudioManager {
                             return Mono.empty();
                         }))
                 .then();
+    }
+
+    /**
+     * @return the ids of guilds this process holds a voice connection in
+     */
+    public static Set<Snowflake> connectedGuildIds() {
+        return MANAGERS.values().stream()
+                .filter(manager -> manager.voiceConnection != null)
+                .map(manager -> manager.guildId)
+                .collect(Collectors.toUnmodifiableSet());
     }
 
     /**
