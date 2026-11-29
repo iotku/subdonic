@@ -3,6 +3,7 @@ package net.iotku.subdonic.bot;
 import discord4j.common.util.Snowflake;
 import discord4j.core.DiscordClient;
 import discord4j.core.GatewayDiscordClient;
+import discord4j.core.event.domain.VoiceStateUpdateEvent;
 import discord4j.core.event.domain.guild.GuildCreateEvent;
 import discord4j.core.event.domain.guild.GuildDeleteEvent;
 import discord4j.core.event.domain.lifecycle.ReadyEvent;
@@ -24,6 +25,7 @@ import reactor.core.publisher.Mono;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.Set;
 
 import net.iotku.subdonic.ApiClient.Search;
 import net.iotku.subdonic.ApiClient.Stream;
@@ -36,7 +38,8 @@ import net.iotku.subdonic.subsonic.SubsonicService;
 @SuppressWarnings("unused") // SpringBoot loads this via the @Component annotation
 public class Bot {
     private static final int MAX_RETRY = 5; // Most times we should attempt to repeat a network action
-    private static final Duration SHUTDOWN_TIMEOUT = Duration.ofSeconds(5); // within docker stop's 10s grace period
+    private static final Duration SHUTDOWN_TIMEOUT = Duration.ofSeconds(8); // within docker stop's 10s grace period
+    private static final Duration LEAVE_CONFIRM_TIMEOUT = Duration.ofSeconds(4);
     private static final Logger logger = LoggerFactory.getLogger(Bot.class);
     private final Commands commands;
 
@@ -136,8 +139,26 @@ public class Bot {
     private void shutdown() {
         if (client == null) return;
 
-        logger.info("Shutting down: leaving voice channels and logging out of Discord");
-        GuildAudioManager.disconnectAll()
+        Set<Snowflake> connectedGuilds = GuildAudioManager.connectedGuildIds();
+        logger.info("Shutting down: leaving {} voice channel(s) and logging out of Discord", connectedGuilds.size());
+
+        // Voice leaves are only queued for the gateway, and logout() closes it without draining that queue, so a
+        // leave can be dropped (audio stops, but Discord keeps showing the bot in the channel). Wait for Discord to
+        // confirm each leave before logging out.
+        Snowflake selfId = client.getSelfId();
+        Mono<Void> leavesConfirmed = connectedGuilds.isEmpty() ? Mono.empty() : client.on(VoiceStateUpdateEvent.class)
+                .map(VoiceStateUpdateEvent::getCurrent)
+                .filter(state -> state.getUserId().equals(selfId) && state.getChannelId().isEmpty())
+                .map(VoiceState::getGuildId)
+                .filter(connectedGuilds::contains)
+                .distinct()
+                .take(connectedGuilds.size())
+                .then()
+                .timeout(LEAVE_CONFIRM_TIMEOUT, Mono.fromRunnable(() ->
+                        logger.warn("Discord didn't confirm every voice leave within {}s", LEAVE_CONFIRM_TIMEOUT.toSeconds())));
+
+        // Mono.when subscribes in order, so we're listening for confirmations before the leaves are sent
+        Mono.when(leavesConfirmed, GuildAudioManager.disconnectAll())
                 .then(client.logout())
                 .timeout(SHUTDOWN_TIMEOUT)
                 .onErrorResume(e -> {
