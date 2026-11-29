@@ -11,12 +11,8 @@ import net.iotku.subdonic.ApiClient.Http;
 import net.iotku.subdonic.subsonic.SubsonicConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.server.ResponseStatusException;
 
-import java.io.IOException;
-import java.io.InputStream;
 import java.net.http.HttpResponse;
 import java.util.Arrays;
 import java.util.List;
@@ -46,7 +42,7 @@ public class SubsonicController {
                 log.info("Connected to server");
                 return "Connected";
             } else {
-                log.error("Failed to connect to {} with user {} and pass {}", config.getServerURL(), config.getUser(), config.getPass());
+                log.error("Failed to connect to {} with user {}", config.getServerURL(), config.getUser());
                 return "Not Connected";
             }
         } catch (SubsonicIncompatibilityException e) {
@@ -100,39 +96,6 @@ public class SubsonicController {
                 ))
                 .filter(SubsonicFilter.taglessSong).toList();
     }
-
-    /**
-     * proxyStream /stream/{id} endpoint
-     * @param id subsonic id from search response for distinct song
-     * @return Stream of audio data provided by the subsonic server
-     */
-    @GetMapping("/stream/{id}")
-    public String proxyStream(@PathVariable String id) {
-        // ! NOTE: spaces in the URL (e.g. from the subsonic client name) will DOOM YOU !
-        String safeUrl = subsonic.media().stream(id).getUrl()
-                .toString()
-                .replace(" ", "%20");
-
-        HttpResponse<InputStream> response;
-        try {
-            response = Http.makeGetRequestStream(safeUrl);
-        } catch (IOException | InterruptedException e) {
-            log.error("Failed to fetch stream for id {}", id, e);
-            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
-                    "Could not fetch stream for id " + id, e);
-        }
-
-        if (response.statusCode() != 200) {
-            log.error("Subsonic returned status {} for id {}", response.statusCode(), id);
-            throw new ResponseStatusException(
-                    HttpStatus.valueOf(response.statusCode()),
-                    "Subsonic returned status " + response.statusCode() + " for id " + id
-            );
-        }
-
-        return safeUrl; // TODO: This exposes subsonic credentials!!!
-    }
-
 
     @GetMapping("/getRandomSongs")
     public List<Song> getRandomSongs(@RequestParam(defaultValue = "10") int size) throws Exception {

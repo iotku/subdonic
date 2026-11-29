@@ -22,9 +22,10 @@ import reactor.core.publisher.Mono;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.Arrays;
-import java.util.Optional;
 
+import net.beardbot.subsonic.client.Subsonic;
 import net.iotku.subdonic.ApiClient.Status;
+import net.iotku.subdonic.ApiClient.Stream;
 
 
 @Component
@@ -38,9 +39,10 @@ public class Bot {
     private Long ownerId; // The owner of the bot according to Discord
     private final String DISCORD_TOKEN;
 
-    public Bot(@Value("${discord.token}") String token) {
+    public Bot(@Value("${discord.token}") String token, Subsonic subsonic) {
         this.commands = new Commands(this);
         this.DISCORD_TOKEN = token;
+        Stream.init(subsonic); // stream URLs are resolved in-process so credentials never leave the JVM
     }
 
     // NOTE: We use this EventListener so we ensure that our webserver is ready before starting the bot
@@ -87,27 +89,37 @@ public class Bot {
         });
 
         // React to command chat messages
+        // NOTE: Each command runs in its own error boundary. An error escaping into this flatMap would terminate
+        //       the MessageCreateEvent subscription, and the bot would silently stop responding to all commands.
         client.getEventDispatcher().on(MessageCreateEvent.class)
-                .flatMap(event -> {
-                    String content = event.getMessage().getContent();
-                    if (!commands.isCommand(event)) return Mono.empty(); // exit early
+                .flatMap(event -> Mono.defer(() -> handleCommand(event))
+                        .onErrorResume(e -> {
+                            logger.error("Command failed for message: {}", event.getMessage().getContent(), e);
+                            return Mono.empty();
+                        }))
+                .subscribe();
+    }
 
-                    // args[0] is the command
-                    String[] args = commands.stripCommandPrefixOrMentions(event).trim().split("\\s+");
-                    if (args.length == 0) return Mono.empty();
+    private Mono<Void> handleCommand(MessageCreateEvent event) {
+        if (!commands.isCommand(event)) return Mono.empty(); // exit early
 
-                    String[] cmdArgs = Arrays.copyOfRange(args, 1, args.length);
-                    logger.info("Attempting to run command: {}", Arrays.toString(args));
-                    return Optional.ofNullable(Commands.get(args[0].toLowerCase()))
-                            .map(command -> {
-                                try {
-                                    return command.execute(event, cmdArgs);
-                                } catch (IOException | InterruptedException e) {
-                                    throw new RuntimeException(e);
-                                }
-                            })
-                            .orElse(Mono.empty()); // TODO: Maybe add some user feedback that the command was not found
-                }).subscribe();
+        // args[0] is the command
+        String[] args = commands.stripCommandPrefixOrMentions(event).trim().split("\\s+");
+        if (args.length == 0) return Mono.empty();
+
+        Command command = Commands.get(args[0].toLowerCase());
+        if (command == null) return Mono.empty(); // TODO: Maybe add some user feedback that the command was not found
+
+        String[] cmdArgs = Arrays.copyOfRange(args, 1, args.length);
+        logger.info("Attempting to run command: {}", Arrays.toString(args));
+        try {
+            return command.execute(event, cmdArgs);
+        } catch (IOException e) {
+            return Mono.error(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return Mono.error(e);
+        }
     }
 
     private void fetchOwnerId() {
