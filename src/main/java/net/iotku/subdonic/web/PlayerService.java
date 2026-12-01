@@ -2,6 +2,7 @@ package net.iotku.subdonic.web;
 
 import com.sedmelluq.discord.lavaplayer.player.AudioPlayer;
 import com.sedmelluq.discord.lavaplayer.track.AudioTrack;
+import discord4j.common.util.Snowflake;
 import net.iotku.subdonic.api.v1.dto.Song;
 import net.iotku.subdonic.bot.AudioTrackScheduler;
 import net.iotku.subdonic.bot.GuildAudioManager;
@@ -14,15 +15,16 @@ import java.util.Objects;
 /** Player operations behind the web API. Authorization is the caller's job. */
 @Service
 public class PlayerService {
-    public record TrackView(String id, String title, String artist, String album, long durationMs) {}
+    public record TrackView(String uid, String id, String title, String artist, String album, long durationMs) {}
 
     public record PlayerState(boolean connected, boolean paused, TrackView nowPlaying, long positionMs,
                               boolean seekable, int volume, boolean hasPrevious, List<TrackView> queue) {}
 
-    private static TrackView view(AudioTrack t) {
+    private static TrackView view(AudioTrack t, AudioTrackScheduler sched) {
+        String uid = sched.idOf(t);
         Object data = t.getUserData();
-        if (data instanceof Song s) return new TrackView(s.id(), s.title(), s.artist(), s.album(), t.getDuration());
-        return new TrackView(null, t.getInfo().title, t.getInfo().author, null, t.getDuration());
+        if (data instanceof Song s) return new TrackView(uid, s.id(), s.title(), s.artist(), s.album(), t.getDuration());
+        return new TrackView(uid, null, t.getInfo().title, t.getInfo().author, null, t.getDuration());
     }
 
     public PlayerState state(GuildAudioManager m) {
@@ -35,12 +37,12 @@ public class PlayerService {
         return new PlayerState(
                 connected,
                 player.isPaused(),
-                current == null ? null : view(current),
+                current == null ? null : view(current, sched),
                 current == null ? 0 : current.getPosition(),
                 current != null && current.isSeekable(),
                 player.getVolume(),
                 sched.hasPrevious(),
-                sched.getQueue().stream().map(PlayerService::view).toList());
+                sched.snapshot().stream().map(t -> view(t, sched)).toList());
     }
 
     public void pause(GuildAudioManager m) { m.getPlayer().setPaused(true); }
@@ -63,6 +65,15 @@ public class PlayerService {
         if (t == null || !t.isSeekable()) return false;
         t.setPosition(Math.max(0, Math.min(positionMs, t.getDuration())));
         return true;
+    }
+
+    public boolean removeFromQueue(GuildAudioManager m, String uid) { return m.getScheduler().remove(uid); }
+
+    public boolean moveInQueue(GuildAudioManager m, String uid, int index) { return m.getScheduler().move(uid, index); }
+
+    /** Load a (previously searched) song and queue it; loading is asynchronous. */
+    public void enqueue(Song song, Snowflake guildId) {
+        AudioTrackScheduler.loadTrack(song, guildId);
     }
 
     public void volume(GuildAudioManager m, int volume) {

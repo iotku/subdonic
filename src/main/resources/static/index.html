@@ -41,6 +41,15 @@
     </div>
     <h2>Queue <small id="qcount"></small></h2>
     <ol id="queue"></ol>
+    <p id="qempty" class="meta">The queue is empty. Drag items to reorder.</p>
+
+    <h2>Add songs</h2>
+    <form id="searchform" class="searchform">
+      <input id="q" type="search" maxlength="100" placeholder="Search title, artist or album" aria-label="Search" required>
+      <button type="submit">Search</button>
+    </form>
+    <p id="searchmsg" class="meta" hidden></p>
+    <ul id="results"></ul>
   </section>
 </main>
 <script src="/app.js"></script>

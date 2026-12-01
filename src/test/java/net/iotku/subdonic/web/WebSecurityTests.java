@@ -103,4 +103,32 @@ class WebSecurityTests {
                         .contentType("application/json").content("{\"positionMs\":1000}"))
                 .andExpect(status().isConflict()); // nothing playing
     }
+
+    @Test
+    void queueEditEndpointsReturn404ForUnknownItems() throws Exception {
+        when(access.canControl(42L, 8L)).thenReturn(true);
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/web/api/guilds/8/queue/nope")
+                        .with(user("42")).with(csrf()))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/web/api/guilds/8/queue/nope/move").with(user("42")).with(csrf())
+                        .contentType("application/json").content("{\"index\":0}"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void addRejectsSongsNotFromASearch() throws Exception {
+        when(access.canControl(42L, 8L)).thenReturn(true);
+        mvc.perform(post("/web/api/guilds/8/queue").with(user("42")).with(csrf())
+                        .contentType("application/json").content("{\"songId\":\"made-up\"}"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void searchValidatesQueryAndAccess() throws Exception {
+        when(access.canControl(42L, 8L)).thenReturn(true);
+        when(access.canControl(42L, 9L)).thenReturn(false);
+        mvc.perform(get("/web/api/guilds/8/search").param("q", "   ").with(user("42"))).andExpect(status().isBadRequest());
+        mvc.perform(get("/web/api/guilds/8/search").param("q", "x".repeat(101)).with(user("42"))).andExpect(status().isBadRequest());
+        mvc.perform(get("/web/api/guilds/9/search").param("q", "song").with(user("42"))).andExpect(status().isForbidden());
+    }
 }

@@ -16,6 +16,9 @@ async function api(path, opts = {}) {
   return res.json();
 }
 
+const guildApi = (path, opts) => api(`/guilds/${guildId}${path}`, opts);
+const send = (path, method, body) => guildApi(path, { method, body: body === undefined ? undefined : JSON.stringify(body) }).then(render, showError);
+
 const post = (action, body) => api(`/guilds/${guildId}/player/${action}`,
   { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) }).then(render, showError);
 
@@ -54,6 +57,41 @@ function render(s) {
     li.append(sp); q.append(li);
   }
   tick();
+}
+
+let dragging = null;
+function iconButton(label, title, fn) {
+  const b = document.createElement('button');
+  b.className = 'icon'; b.textContent = label; b.title = title; b.setAttribute('aria-label', title); b.onclick = fn;
+  return b;
+}
+
+function renderQueue(queue) {
+  $('qempty').hidden = queue.length > 0;
+  const q = $('queue'); q.replaceChildren();
+  queue.forEach((t, i) => {
+    const li = document.createElement('li');
+    li.draggable = true; li.dataset.uid = t.uid;
+    const text = document.createElement('span'); text.className = 'grow';
+    text.append(t.title || '(unknown)');
+    const sp = document.createElement('span');
+    sp.textContent = ' \u2014 ' + [t.artist, fmt(t.durationMs)].filter(Boolean).join(' \u00b7 ');
+    text.append(sp);
+    li.append(text,
+      iconButton('\u25B2', 'Move up', () => send(`/queue/${t.uid}/move`, 'POST', { index: i - 1 })),
+      iconButton('\u25BC', 'Move down', () => send(`/queue/${t.uid}/move`, 'POST', { index: i + 1 })),
+      iconButton('\u2715', 'Remove', () => send(`/queue/${t.uid}`, 'DELETE')));
+    li.ondragstart = e => { dragging = t.uid; li.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.uid); };
+    li.ondragend = () => { dragging = null; li.classList.remove('dragging'); poll(); };
+    li.ondragover = e => { if (dragging) { e.preventDefault(); li.classList.add('over'); } };
+    li.ondragleave = () => li.classList.remove('over');
+    li.ondrop = e => {
+      e.preventDefault(); li.classList.remove('over');
+      const uid = dragging; dragging = null;
+      if (uid && uid !== t.uid) send(`/queue/${uid}/move`, 'POST', { index: i });
+    };
+    q.append(li);
+  });
 }
 
 function tick() {
@@ -95,6 +133,31 @@ async function start() {
   if (guilds.length) selectGuild(guilds[0].id);
 }
 
+$('searchform').onsubmit = async e => {
+  e.preventDefault();
+  const msg = $('searchmsg'), list = $('results');
+  msg.hidden = false; msg.textContent = 'Searching\u2026'; list.replaceChildren();
+  try {
+    const songs = await guildApi('/search?q=' + encodeURIComponent($('q').value));
+    msg.hidden = songs.length > 0; msg.textContent = 'No results.';
+    for (const s of songs) {
+      const li = document.createElement('li');
+      const text = document.createElement('div'); text.className = 'grow';
+      text.append(s.title || '(unknown)');
+      const small = document.createElement('small');
+      small.textContent = [s.artist, s.album].filter(Boolean).join(' \u2014 ');
+      text.append(small);
+      const add = document.createElement('button'); add.textContent = 'Add';
+      add.onclick = async () => {
+        add.disabled = true;
+        try { await guildApi('/queue', { method: 'POST', body: JSON.stringify({ songId: s.id }) }); add.textContent = 'Added'; setTimeout(poll, 800); }
+        catch (err) { add.disabled = false; showError(err); }
+      };
+      li.append(text, add); list.append(li);
+    }
+  } catch (err) { msg.textContent = 'Search failed: ' + err.message; }
+};
+
 $('toggle').onclick = () => post(state && state.nowPlaying && !state.paused ? 'pause' : 'resume');
 $('clear').onclick = () => post('clear');
 $('next').onclick = () => post('next');
@@ -108,6 +171,6 @@ $('logout').onclick = async () => {
   location.href = '/';
 };
 
-setInterval(poll, 2000);
+setInterval(() => { if (!dragging) poll(); }, 2000);
 setInterval(tick, 250);
 start();

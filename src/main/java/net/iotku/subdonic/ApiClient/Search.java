@@ -19,6 +19,13 @@ public class Search {
     private static final Logger log = LoggerFactory.getLogger(Search.class);
 
     public static List<Song> search3(MessageCtx ctx, String query) throws IOException, InterruptedException {
+        List<Song> ranked = search3(query);
+        log.info("({}:{}) {}: {} results found for search {}", ctx.guildId().asLong(), ctx.channelId().asLong(), ctx.memberId().asLong(), ranked.size(), query);
+        return ranked;
+    }
+
+    /** Search and rank songs without a chat context (e.g. from the web panel). */
+    public static List<Song> search3(String query) throws IOException, InterruptedException {
         String url = Http.baseUrl + "subsonic/search3?query=" + URLEncoder.encode(query, StandardCharsets.UTF_8);
         HttpResponse<String> response = Http.makeGetRequest(url);
 
@@ -30,7 +37,6 @@ public class Search {
         List<Song> results;
         try {
             results = Arrays.asList(Http.MAPPER.readValue(response.body(), Song[].class));
-            log.info("({}:{}) {}: {} results found for search {}", ctx.guildId().asLong(), ctx.channelId().asLong(), ctx.memberId().asLong(), results.size(), query);
         } catch (JsonProcessingException e) {
             log.error("Failed to parse JSON from Subsonic API", e);
             return Collections.emptyList();

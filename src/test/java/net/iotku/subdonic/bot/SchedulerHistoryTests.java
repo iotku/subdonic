@@ -63,4 +63,46 @@ class SchedulerHistoryTests {
         s.onTrackEnd(player, track("y", 0), AudioTrackEndReason.CLEANUP);
         assertFalse(s.hasPrevious());
     }
+
+    private static AudioTrackScheduler queueOf(String... ids) {
+        AudioPlayer player = mock(AudioPlayer.class); // startTrack returns false, so play() queues
+        AudioTrackScheduler s = new AudioTrackScheduler(player);
+        for (String id : ids) s.play(track(id, 0));
+        return s;
+    }
+
+    private static java.util.List<String> order(AudioTrackScheduler s) {
+        return s.snapshot().stream().map(t -> ((Song) t.getUserData()).id()).toList();
+    }
+
+    private static String uid(AudioTrackScheduler s, int index) {
+        return s.idOf(s.snapshot().get(index));
+    }
+
+    @Test
+    void moveReordersQueue() {
+        AudioTrackScheduler s = queueOf("a", "b", "c");
+        assertTrue(s.move(uid(s, 2), 0));
+        assertEquals(java.util.List.of("c", "a", "b"), order(s));
+        assertTrue(s.move(uid(s, 0), 99)); // clamped to the end
+        assertEquals(java.util.List.of("a", "b", "c"), order(s));
+        assertTrue(s.move(uid(s, 1), -5)); // clamped to the front
+        assertEquals(java.util.List.of("b", "a", "c"), order(s));
+    }
+
+    @Test
+    void removeAndUnknownIds() {
+        AudioTrackScheduler s = queueOf("a", "b");
+        assertTrue(s.remove(uid(s, 0)));
+        assertEquals(java.util.List.of("b"), order(s));
+        assertFalse(s.remove("nope"));
+        assertFalse(s.move("nope", 0));
+    }
+
+    @Test
+    void idsAreStableAndUnique() {
+        AudioTrackScheduler s = queueOf("a", "a"); // same song queued twice
+        assertEquals(uid(s, 0), uid(s, 0));
+        assertNotEquals(uid(s, 0), uid(s, 1));
+    }
 }

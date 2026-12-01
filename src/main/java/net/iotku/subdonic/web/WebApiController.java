@@ -1,6 +1,8 @@
 package net.iotku.subdonic.web;
 
 import discord4j.common.util.Snowflake;
+import net.iotku.subdonic.ApiClient.Search;
+import net.iotku.subdonic.api.v1.dto.Song;
 import net.iotku.subdonic.bot.GuildAudioManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -10,6 +12,7 @@ import org.springframework.security.oauth2.core.user.OAuth2User;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.io.IOException;
 import java.util.List;
 
 @RestController
@@ -21,12 +24,20 @@ public class WebApiController {
     public record SeekRequest(long positionMs) {}
     public record VolumeRequest(int volume) {}
 
+    public record MoveRequest(int index) {}
+    public record AddRequest(String songId) {}
+
+    private static final int MAX_QUERY = 100;
+    private static final int MAX_RESULTS = 30;
+
     private final GuildAccess access;
     private final PlayerService players;
+    private final SongCatalog catalog;
 
-    public WebApiController(GuildAccess access, PlayerService players) {
+    public WebApiController(GuildAccess access, PlayerService players, SongCatalog catalog) {
         this.access = access;
         this.players = players;
+        this.catalog = catalog;
     }
 
     private static long userId(OAuth2User user) {
@@ -89,5 +100,52 @@ public class WebApiController {
         GuildAudioManager m = authorize(user, guildId, "volume");
         players.volume(m, req.volume());
         return players.state(m);
+    }
+
+    @DeleteMapping("/guilds/{guildId}/queue/{uid}")
+    public PlayerService.PlayerState removeFromQueue(@AuthenticationPrincipal OAuth2User user, @PathVariable long guildId,
+                                                     @PathVariable String uid) {
+        GuildAudioManager m = authorize(user, guildId, "queue-remove");
+        if (!players.removeFromQueue(m, uid)) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Not in queue");
+        return players.state(m);
+    }
+
+    @PostMapping("/guilds/{guildId}/queue/{uid}/move")
+    public PlayerService.PlayerState moveInQueue(@AuthenticationPrincipal OAuth2User user, @PathVariable long guildId,
+                                                 @PathVariable String uid, @RequestBody MoveRequest req) {
+        GuildAudioManager m = authorize(user, guildId, "queue-move");
+        if (!players.moveInQueue(m, uid, req.index())) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Not in queue");
+        return players.state(m);
+    }
+
+    @GetMapping("/guilds/{guildId}/search")
+    public List<Song> search(@AuthenticationPrincipal OAuth2User user, @PathVariable long guildId, @RequestParam String q) {
+        String query = q.trim();
+        if (query.isEmpty() || query.length() > MAX_QUERY) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid query");
+        authorize(user, guildId, "search");
+        try {
+            List<Song> results = Search.search3(query).stream().limit(MAX_RESULTS).toList();
+            catalog.remember(results);
+            return results;
+        } catch (IOException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Search failed", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Search interrupted", e);
+        }
+    }
+
+    /** Queue a song returned by a recent search. Loading is asynchronous, so the track may appear a moment later. */
+    @PostMapping("/guilds/{guildId}/queue")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public PlayerService.PlayerState add(@AuthenticationPrincipal OAuth2User user, @PathVariable long guildId,
+                                         @RequestBody AddRequest req) {
+        GuildAudioManager m = authorize(user, guildId, "queue-add:" + req.songId());
+        Song song = req.songId() == null ? null : catalog.find(req.songId()).orElse(null);
+        if (song == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Unknown song, search again");
+        PlayerService.PlayerState state = players.state(m);
+        if (!state.connected()) throw new ResponseStatusException(HttpStatus.CONFLICT, "The bot is not in a voice channel");
+        players.enqueue(song, Snowflake.of(guildId));
+        return state;
     }
 }
