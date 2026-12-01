@@ -131,4 +131,11 @@ class WebSecurityTests {
         mvc.perform(get("/web/api/guilds/8/search").param("q", "x".repeat(101)).with(user("42"))).andExpect(status().isBadRequest());
         mvc.perform(get("/web/api/guilds/9/search").param("q", "song").with(user("42"))).andExpect(status().isForbidden());
     }
+
+    @Test
+    void artRequiresLoginAndOnlyServesKnownIds() throws Exception {
+        mvc.perform(get("/web/api/art/mf-123")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/web/api/art/mf-123").with(user("42"))).andExpect(status().isNotFound()); // never returned by a search
+        mvc.perform(get("/web/api/art/..%2Fsecret").with(user("42"))).andExpect(status().is4xxClientError());
+    }
 }

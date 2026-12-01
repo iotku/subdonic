@@ -16,7 +16,7 @@ import java.util.Objects;
 /** Player operations behind the web API. Authorization is the caller's job. */
 @Service
 public class PlayerService {
-    public record TrackView(String uid, String id, String title, String artist, String album, long durationMs) {}
+    public record TrackView(String uid, String id, String title, String artist, String album, long durationMs, String coverArt) {}
 
     public record PlayerState(boolean connected, boolean paused, TrackView nowPlaying, long positionMs,
                               boolean seekable, int volume, int defaultVolume, boolean hasPrevious, List<TrackView> queue) {}
@@ -35,8 +35,8 @@ public class PlayerService {
     private static TrackView view(AudioTrack t, AudioTrackScheduler sched) {
         String uid = sched.idOf(t);
         Object data = t.getUserData();
-        if (data instanceof Song s) return new TrackView(uid, s.id(), s.title(), s.artist(), s.album(), durationOf(t));
-        return new TrackView(uid, null, t.getInfo().title, t.getInfo().author, null, durationOf(t));
+        if (data instanceof Song s) return new TrackView(uid, s.id(), s.title(), s.artist(), s.album(), durationOf(t), s.coverArt());
+        return new TrackView(uid, null, t.getInfo().title, t.getInfo().author, null, durationOf(t), null);
     }
 
     public PlayerState state(GuildAudioManager m) {

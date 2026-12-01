@@ -29,6 +29,14 @@ function fmt(ms) {
   return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 }
 
+// Album art is fetched through our own origin (/web/api/art/...), never directly from Subsonic or any third party
+function setArt(img, id) {
+  if (!id) { img.hidden = true; img.removeAttribute('src'); return; }
+  const src = '/web/api/art/' + encodeURIComponent(id);
+  if (img.getAttribute('src') !== src) { img.hidden = false; img.src = src; }
+  img.onerror = () => { img.hidden = true; };
+}
+
 const fmtDur = ms => ms > 0 ? fmt(ms) : '\u2013:\u2013\u2013'; // -1 = length unknown
 
 function showError(e) {
@@ -48,6 +56,7 @@ function render(s) {
   $('status').hidden = s.connected;
   if (!s.connected) $('status').textContent = 'The bot is not in a voice channel. Use !join in Discord first.';
   const np = s.nowPlaying;
+  setArt($('art'), np && np.coverArt);
   $('title').textContent = np ? np.title : 'Nothing playing';
   $('meta').textContent = np ? [np.artist, np.album].filter(Boolean).join(' — ') : '';
   $('toggle').textContent = (np && !s.paused) ? '⏸' : '▶';
@@ -77,12 +86,14 @@ function renderQueue(queue) {
   queue.forEach((t, i) => {
     const li = document.createElement('li');
     li.draggable = true; li.dataset.uid = t.uid;
+    const thumb = document.createElement('img'); thumb.className = 'thumb'; thumb.alt = ''; thumb.loading = 'lazy'; thumb.draggable = false;
+    setArt(thumb, t.coverArt);
     const text = document.createElement('span'); text.className = 'grow';
     text.append(t.title || '(unknown)');
     const sp = document.createElement('span');
     sp.textContent = ' \u2014 ' + [t.artist, t.durationMs > 0 ? fmt(t.durationMs) : null].filter(Boolean).join(' \u00b7 ');
     text.append(sp);
-    li.append(text,
+    li.append(thumb, text,
       iconButton('\u25B2', 'Move up', () => send(`/queue/${t.uid}/move`, 'POST', { index: i - 1 })),
       iconButton('\u25BC', 'Move down', () => send(`/queue/${t.uid}/move`, 'POST', { index: i + 1 })),
       iconButton('\u2715', 'Remove', () => send(`/queue/${t.uid}`, 'DELETE')));

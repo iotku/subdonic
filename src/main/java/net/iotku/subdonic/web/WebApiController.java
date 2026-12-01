@@ -8,12 +8,17 @@ import net.iotku.subdonic.api.v1.dto.Song;
 import net.iotku.subdonic.bot.GuildAudioManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import net.iotku.subdonic.subsonic.SubsonicService;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.core.user.OAuth2User;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Duration;
 import java.util.List;
 
 @RestController
@@ -35,8 +40,11 @@ public class WebApiController {
     private final PlayerService players;
     private final SongCatalog catalog;
     private final AbuseControls abuse;
+    private final SubsonicService subsonic;
 
-    public WebApiController(GuildAccess access, PlayerService players, SongCatalog catalog, AbuseControls abuse) {
+    public WebApiController(GuildAccess access, PlayerService players, SongCatalog catalog, AbuseControls abuse,
+                            SubsonicService subsonic) {
+        this.subsonic = subsonic;
         this.access = access;
         this.players = players;
         this.catalog = catalog;
@@ -95,6 +103,23 @@ public class WebApiController {
     @GetMapping("/me")
     public Me me(@AuthenticationPrincipal OAuth2User user) {
         return new Me(user.getName(), nameOf(user), access.isBotAdmin(userId(user)));
+    }
+
+    /**
+     * Album art for a song the bot has returned, proxied so Subsonic credentials never reach the browser. Only
+     * verified raster images are served. Web panel only: art is deliberately never sent to Discord.
+     */
+    @GetMapping("/art/{id:[A-Za-z0-9._-]{1,100}}")
+    public ResponseEntity<byte[]> art(@AuthenticationPrincipal OAuth2User user, @PathVariable String id) {
+        long uid = userId(user);
+        if (abuse.isBanned(uid, null, access.isBotAdmin(uid))) throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        return subsonic.coverArt(id)
+                .map(art -> ResponseEntity.ok()
+                        .contentType(MediaType.parseMediaType(art.contentType()))
+                        .cacheControl(CacheControl.maxAge(Duration.ofDays(1)).cachePrivate())
+                        .header("Content-Security-Policy", "default-src 'none'; sandbox")
+                        .body(art.data()))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
     }
 
     @GetMapping("/guilds")

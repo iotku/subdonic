@@ -16,4 +16,10 @@ public class Http {
         HttpRequest req = HttpRequest.newBuilder().uri(URI.create(url)).GET().build();
         return httpClient.send(req, HttpResponse.BodyHandlers.ofString());
     }
+
+    /** GET returning the body as a stream (caller must close it). Times out after 10s so a stuck server can't pin a thread. */
+    public static HttpResponse<java.io.InputStream> makeGetRequestStream(String url) throws IOException, InterruptedException {
+        HttpRequest req = HttpRequest.newBuilder().uri(URI.create(url)).timeout(java.time.Duration.ofSeconds(10)).GET().build();
+        return httpClient.send(req, HttpResponse.BodyHandlers.ofInputStream());
+    }
 }
