@@ -18,6 +18,17 @@ Copy `.env-example` -> `.env` and fill with appropriate values for environment v
 
 Then use `gradle run` to launch.
 
+## Web panel
+
+Browse to the bot's HTTP port (default `:8080`) and log in with Discord. Users can control the player in any server where
+they hold a role named `bot` (configurable via `SUBDONIC_ACCESS_ROLE`) or are an administrator
+(`SUBDONIC_ALLOW_GUILD_ADMINS=false` to disable). The Discord application owner can control every server.
+
+Setup: in the Discord Developer Portal -> OAuth2, copy the client id/secret into `DISCORD_CLIENT_ID` /
+`DISCORD_CLIENT_SECRET` and add the redirect `<public url>/login/oauth2/code/discord`. Serve it over HTTPS
+behind a reverse proxy that sends `X-Forwarded-*` headers. State lives in a SQLite file (`SUBDONIC_DB_PATH`,
+default `data/subdonic.db`; mounted at `./data` in docker compose).
+
 ## Roadmap
 
 ### Done

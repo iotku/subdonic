@@ -1,0 +1,21 @@
+:root { color-scheme: light dark; --bg:#f6f6f8; --card:#fff; --fg:#1d1d22; --muted:#6b6b76; --accent:#5865f2; --line:#dcdce2; }
+@media (prefers-color-scheme: dark) { :root { --bg:#17171b; --card:#202026; --fg:#ececf1; --muted:#9a9aa8; --line:#33333b; } }
+* { box-sizing: border-box; }
+body { margin:0; font:15px/1.4 system-ui,sans-serif; background:var(--bg); color:var(--fg); }
+header { display:flex; justify-content:space-between; align-items:center; padding:.75rem 1.25rem; border-bottom:1px solid var(--line); }
+h1 { margin:0; font-size:1.2rem; } h2 { font-size:1rem; margin:1.5rem 0 .5rem; } small { color:var(--muted); font-weight:normal; }
+main { max-width:760px; margin:1.5rem auto; padding:0 1rem; }
+.btn, button { font:inherit; border:1px solid var(--line); background:var(--card); color:var(--fg); border-radius:8px; padding:.45rem .9rem; cursor:pointer; text-decoration:none; display:inline-block; }
+.btn { background:var(--accent); color:#fff; border-color:var(--accent); }
+button:hover:not(:disabled) { border-color:var(--accent); } button:disabled { opacity:.45; cursor:default; }
+button.link { border:0; background:none; color:var(--accent); padding:0 .25rem; }
+#guilds { display:flex; gap:.5rem; flex-wrap:wrap; margin-bottom:1rem; }
+#guilds button { display:flex; align-items:center; gap:.4rem; } #guilds button.active { background:var(--accent); color:#fff; border-color:var(--accent); }
+#guilds img { width:20px; height:20px; border-radius:50%; }
+#player { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:1.25rem; }
+.status { background:var(--bg); border-radius:8px; padding:.4rem .7rem; margin-bottom:.75rem; color:var(--muted); }
+.title { font-size:1.25rem; font-weight:600; } .meta { color:var(--muted); min-height:1.4em; }
+.seek { display:flex; gap:.6rem; align-items:center; margin:1rem 0; } .seek input { flex:1; } .seek span { font-variant-numeric:tabular-nums; color:var(--muted); min-width:3ch; }
+.controls { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; } .controls button { font-size:1.15rem; min-width:2.8rem; }
+.vol { margin-left:auto; display:flex; gap:.4rem; align-items:center; color:var(--muted); }
+#queue { margin:0; padding-left:1.6rem; } #queue li { padding:.3rem 0; border-bottom:1px solid var(--line); } #queue li span { color:var(--muted); }

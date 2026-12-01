@@ -53,8 +53,11 @@ dependencies {
 //    implementation 'com.google.protobuf:protobuf-java:3.25.8' // Dependency of discord4j-voice:3.3.0
 
     // Main dependencies
-    implementation 'org.springframework.boot:spring-boot-starter-thymeleaf'
     implementation 'org.springframework.boot:spring-boot-starter-web'
+    implementation 'org.springframework.boot:spring-boot-starter-security'
+    implementation 'org.springframework.boot:spring-boot-starter-security-oauth2-client'
+    implementation 'org.springframework.boot:spring-boot-starter-jdbc'
+    implementation 'org.xerial:sqlite-jdbc:3.50.3.0'
 	implementation(platform("me.paulschwarz:spring-dotenv-bom:5.1.0"))
 	implementation("me.paulschwarz:springboot4-dotenv")
 	implementation "com.discord4j:discord4j-core:3.3.4"
@@ -74,6 +77,7 @@ dependencies {
 
     // Testing Dependencies
 	testImplementation 'org.springframework.boot:spring-boot-starter-test'
+	testImplementation 'org.springframework.security:spring-security-test'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 

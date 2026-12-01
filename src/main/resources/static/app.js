@@ -1,0 +1,113 @@
+'use strict';
+const $ = id => document.getElementById(id);
+let guildId = null, state = null, stateAt = 0, seeking = false, volumeTouched = 0;
+
+function csrf() {
+  const m = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]*)/);
+  return m ? decodeURIComponent(m[1]) : '';
+}
+
+async function api(path, opts = {}) {
+  const headers = { 'X-XSRF-TOKEN': csrf() };
+  if (opts.body) headers['Content-Type'] = 'application/json';
+  const res = await fetch('/web/api' + path, { credentials: 'same-origin', ...opts, headers });
+  if (res.status === 401) { showLogin(); throw new Error('unauthenticated'); }
+  if (!res.ok) throw new Error(res.status + ' ' + (await res.text()).slice(0, 200));
+  return res.json();
+}
+
+const post = (action, body) => api(`/guilds/${guildId}/player/${action}`,
+  { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) }).then(render, showError);
+
+function fmt(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+}
+
+function showError(e) {
+  const el = $('status'); el.hidden = false; el.textContent = 'Error: ' + e.message;
+}
+
+function showLogin() { $('login').hidden = false; $('app').hidden = true; $('user').hidden = true; }
+
+function render(s) {
+  state = s; stateAt = performance.now();
+  $('status').hidden = s.connected;
+  if (!s.connected) $('status').textContent = 'The bot is not in a voice channel. Use !join in Discord first.';
+  const np = s.nowPlaying;
+  $('title').textContent = np ? np.title : 'Nothing playing';
+  $('meta').textContent = np ? [np.artist, np.album].filter(Boolean).join(' — ') : '';
+  $('toggle').textContent = (np && !s.paused) ? '⏸' : '▶';
+  $('seek').disabled = !s.seekable;
+  $('seek').max = np ? np.durationMs : 0;
+  $('dur').textContent = np ? fmt(np.durationMs) : '0:00';
+  $('prev').disabled = !s.hasPrevious && !np;
+  $('next').disabled = s.queue.length === 0;
+  if (performance.now() - volumeTouched > 1500) $('volume').value = s.volume;
+  $('qcount').textContent = s.queue.length ? `(${s.queue.length})` : '';
+  const q = $('queue'); q.replaceChildren();
+  for (const t of s.queue) {
+    const li = document.createElement('li');
+    li.append(t.title || '(unknown)');
+    const sp = document.createElement('span');
+    sp.textContent = ' — ' + [t.artist, fmt(t.durationMs)].filter(Boolean).join(' · ');
+    li.append(sp); q.append(li);
+  }
+  tick();
+}
+
+function tick() {
+  if (!state || seeking) return;
+  const np = state.nowPlaying;
+  let pos = state.positionMs;
+  if (np && !state.paused) pos += performance.now() - stateAt;
+  if (np) pos = Math.min(pos, np.durationMs);
+  $('pos').textContent = fmt(np ? pos : 0);
+  $('seek').value = np ? pos : 0;
+}
+
+async function poll() {
+  if (!guildId) return;
+  try { render(await api(`/guilds/${guildId}/player`)); } catch (e) { if (e.message !== 'unauthenticated') showError(e); }
+}
+
+function selectGuild(id) {
+  guildId = id; state = null;
+  for (const b of $('guilds').children) b.classList.toggle('active', b.dataset.id === id);
+  $('player').hidden = false;
+  poll();
+}
+
+async function start() {
+  let me;
+  try { me = await api('/me'); } catch { return; }
+  $('username').textContent = me.name + (me.botAdmin ? ' (admin)' : '');
+  $('user').hidden = false; $('login').hidden = true; $('app').hidden = false;
+  const guilds = await api('/guilds');
+  $('noguilds').hidden = guilds.length > 0;
+  for (const g of guilds) {
+    const b = document.createElement('button'); b.dataset.id = g.id;
+    if (g.iconUrl) { const i = document.createElement('img'); i.src = g.iconUrl; i.alt = ''; b.append(i); }
+    b.append(g.name);
+    b.onclick = () => selectGuild(g.id);
+    $('guilds').append(b);
+  }
+  if (guilds.length) selectGuild(guilds[0].id);
+}
+
+$('toggle').onclick = () => post(state && state.nowPlaying && !state.paused ? 'pause' : 'resume');
+$('clear').onclick = () => post('clear');
+$('next').onclick = () => post('next');
+$('prev').onclick = () => post('previous');
+$('seek').oninput = e => { seeking = true; $('pos').textContent = fmt(+e.target.value); };
+$('seek').onchange = e => { seeking = false; post('seek', { positionMs: +e.target.value }); };
+$('volume').oninput = e => { volumeTouched = performance.now(); };
+$('volume').onchange = e => post('volume', { volume: +e.target.value });
+$('logout').onclick = async () => {
+  await fetch('/logout', { method: 'POST', headers: { 'X-XSRF-TOKEN': csrf() }, credentials: 'same-origin' });
+  location.href = '/';
+};
+
+setInterval(poll, 2000);
+setInterval(tick, 250);
+start();

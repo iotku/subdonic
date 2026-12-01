@@ -1,0 +1,106 @@
+package net.iotku.subdonic.web;
+
+import net.iotku.subdonic.bot.TestBot;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.security.oauth2.core.user.OAuth2User;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+
+import java.util.Map;
+
+import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.oauth2Login;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest(properties = {
+        "discord.token=test-token",
+        "subsonic.url=http://localhost:4040",
+        "subsonic.user=test-user",
+        "subsonic.pass=test-pass",
+        "subdonic.db.path=build/test-db/web-security.db"
+})
+@Import(TestBot.class)
+class WebSecurityTests {
+    @Autowired WebApplicationContext ctx;
+    @MockitoBean GuildAccess access;
+    MockMvc mvc;
+
+    @BeforeEach
+    void setUp() {
+        mvc = MockMvcBuilders.webAppContextSetup(ctx).apply(springSecurity()).build();
+    }
+
+    private static org.springframework.test.web.servlet.request.RequestPostProcessor user(String id) {
+        return oauth2Login().attributes(a -> a.putAll(Map.of("id", id, "username", "tester"))).oauth2User(
+                new org.springframework.security.oauth2.core.user.DefaultOAuth2User(
+                        java.util.List.of(), Map.of("id", id, "username", "tester"), "id"));
+    }
+
+    @Test
+    void apiRequiresLoginWith401() throws Exception {
+        mvc.perform(get("/web/api/guilds")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void staticPageIsPublic() throws Exception {
+        mvc.perform(get("/")).andExpect(status().isOk());
+    }
+
+    @Test
+    void internalApiOnlyFromLoopback() throws Exception {
+        mvc.perform(get("/api/v1/status/guild/list")).andExpect(status().isOk());
+        mvc.perform(get("/api/v1/status/guild/list").with(r -> { r.setRemoteAddr("203.0.113.9"); return r; }))
+                .andExpect(status().is4xxClientError()); // 401: not loopback, and anonymous
+        mvc.perform(get("/api/v1/status/guild/list").header("X-Forwarded-For", "203.0.113.9"))
+                .andExpect(status().is4xxClientError());
+    }
+
+    @Test
+    void meReportsAdminFlag() throws Exception {
+        when(access.isBotAdmin(42L)).thenReturn(true);
+        mvc.perform(get("/web/api/me").with(user("42")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value("42"))
+                .andExpect(jsonPath("$.botAdmin").value(true));
+    }
+
+    @Test
+    void guildWithoutAccessIsForbidden() throws Exception {
+        when(access.canControl(42L, 7L)).thenReturn(false);
+        mvc.perform(get("/web/api/guilds/7/player").with(user("42"))).andExpect(status().isForbidden());
+        mvc.perform(post("/web/api/guilds/7/player/clear").with(user("42")).with(csrf())).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void postWithoutCsrfIsRejected() throws Exception {
+        when(access.canControl(42L, 7L)).thenReturn(true);
+        mvc.perform(post("/web/api/guilds/7/player/pause").with(user("42"))).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void authorizedUserControlsPlayer() throws Exception {
+        when(access.canControl(42L, 7L)).thenReturn(true);
+        mvc.perform(post("/web/api/guilds/7/player/pause").with(user("42")).with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paused").value(true));
+        mvc.perform(post("/web/api/guilds/7/player/resume").with(user("42")).with(csrf()))
+                .andExpect(jsonPath("$.paused").value(false));
+        mvc.perform(post("/web/api/guilds/7/player/volume").with(user("42")).with(csrf())
+                        .contentType("application/json").content("{\"volume\":500}"))
+                .andExpect(jsonPath("$.volume").value(100));
+        mvc.perform(post("/web/api/guilds/7/player/seek").with(user("42")).with(csrf())
+                        .contentType("application/json").content("{\"positionMs\":1000}"))
+                .andExpect(status().isConflict()); // nothing playing
+    }
+}
