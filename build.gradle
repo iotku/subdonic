@@ -61,7 +61,12 @@ dependencies {
 	implementation(platform("me.paulschwarz:spring-dotenv-bom:5.1.0"))
 	implementation("me.paulschwarz:springboot4-dotenv")
 	implementation "com.discord4j:discord4j-core:3.3.4"
-	implementation 'dev.arbjerg:lavaplayer:2.2.7'
+	implementation('dev.arbjerg:lavaplayer:2.2.7') {
+		// lavaplayer requests jsoup 1.16.1. The resolutionStrategy pin below fixes the runtime version, but GitHub's
+		// dependency graph still records the requested 1.16.1 (Dependabot alerts), so drop that edge and declare jsoup directly.
+		exclude group: 'org.jsoup', module: 'jsoup'
+	}
+	implementation 'org.jsoup:jsoup:1.24.1'
 	implementation 'net.beardbot:subsonic-client:0.6.0'
 	implementation("io.netty:netty-buffer:4.2.21.Final")
 	implementation("moe.kyokobot.libdave:impl-jni:0.2.0")
