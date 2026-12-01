@@ -2,6 +2,7 @@ package net.iotku.subdonic.subsonic;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import net.beardbot.subsonic.client.Subsonic;
+import net.beardbot.subsonic.client.api.media.StreamParams;
 import net.beardbot.subsonic.client.api.search.SearchParams;
 import net.beardbot.subsonic.client.base.SubsonicIncompatibilityException;
 import net.iotku.subdonic.ApiClient.Http;
@@ -69,7 +70,8 @@ public class SubsonicService {
                         child.getArtist(),
                         child.getAlbum(),
                         child.getYear() != null ? child.getYear().toString() : null,
-                        child.getId()
+                        child.getId(),
+                        child.getDuration()
                 ))
                 .filter(SubsonicFilter.taglessSong).toList();
     }
@@ -109,7 +111,10 @@ public class SubsonicService {
      */
     public String streamUrl(Song song) {
         // ! NOTE: spaces in the URL (e.g. from the subsonic client name) will DOOM YOU !
-        return subsonic.media().stream(song.id()).getUrl()
+        // format=raw asks for the original file untouched; otherwise the server may transcode per its player settings,
+        // which yields a stream with no known length (and no seeking). maxBitRate(0) = no limit.
+        StreamParams params = StreamParams.create().format("raw").maxBitRate(0);
+        return subsonic.media().stream(song.id(), params).getUrl()
                 .toString()
                 .replace(" ", "%20");
     }

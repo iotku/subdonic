@@ -27,6 +27,8 @@ function fmt(ms) {
   return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 }
 
+const fmtDur = ms => ms > 0 ? fmt(ms) : '\u2013:\u2013\u2013'; // -1 = length unknown
+
 function showError(e) {
   const el = $('status'); el.hidden = false; el.textContent = 'Error: ' + e.message;
 }
@@ -41,21 +43,15 @@ function render(s) {
   $('title').textContent = np ? np.title : 'Nothing playing';
   $('meta').textContent = np ? [np.artist, np.album].filter(Boolean).join(' — ') : '';
   $('toggle').textContent = (np && !s.paused) ? '⏸' : '▶';
-  $('seek').disabled = !s.seekable;
-  $('seek').max = np ? np.durationMs : 0;
-  $('dur').textContent = np ? fmt(np.durationMs) : '0:00';
+  const known = np && np.durationMs > 0;
+  $('seek').disabled = !s.seekable || !known;
+  $('seek').max = known ? np.durationMs : 0;
+  $('dur').textContent = np ? fmtDur(np.durationMs) : '0:00';
   $('prev').disabled = !s.hasPrevious && !np;
   $('next').disabled = s.queue.length === 0;
   if (performance.now() - volumeTouched > 1500) $('volume').value = s.volume;
   $('qcount').textContent = s.queue.length ? `(${s.queue.length})` : '';
-  const q = $('queue'); q.replaceChildren();
-  for (const t of s.queue) {
-    const li = document.createElement('li');
-    li.append(t.title || '(unknown)');
-    const sp = document.createElement('span');
-    sp.textContent = ' — ' + [t.artist, fmt(t.durationMs)].filter(Boolean).join(' · ');
-    li.append(sp); q.append(li);
-  }
+  if (!dragging) renderQueue(s.queue);
   tick();
 }
 
@@ -75,7 +71,7 @@ function renderQueue(queue) {
     const text = document.createElement('span'); text.className = 'grow';
     text.append(t.title || '(unknown)');
     const sp = document.createElement('span');
-    sp.textContent = ' \u2014 ' + [t.artist, fmt(t.durationMs)].filter(Boolean).join(' \u00b7 ');
+    sp.textContent = ' \u2014 ' + [t.artist, t.durationMs > 0 ? fmt(t.durationMs) : null].filter(Boolean).join(' \u00b7 ');
     text.append(sp);
     li.append(text,
       iconButton('\u25B2', 'Move up', () => send(`/queue/${t.uid}/move`, 'POST', { index: i - 1 })),
@@ -99,9 +95,9 @@ function tick() {
   const np = state.nowPlaying;
   let pos = state.positionMs;
   if (np && !state.paused) pos += performance.now() - stateAt;
-  if (np) pos = Math.min(pos, np.durationMs);
+  if (np && np.durationMs > 0) pos = Math.min(pos, np.durationMs);
   $('pos').textContent = fmt(np ? pos : 0);
-  $('seek').value = np ? pos : 0;
+  $('seek').value = np && np.durationMs > 0 ? pos : 0;
 }
 
 async function poll() {

@@ -1,6 +1,7 @@
 package net.iotku.subdonic.web;
 
 import com.sedmelluq.discord.lavaplayer.player.AudioPlayer;
+import com.sedmelluq.discord.lavaplayer.tools.Units;
 import com.sedmelluq.discord.lavaplayer.track.AudioTrack;
 import discord4j.common.util.Snowflake;
 import net.iotku.subdonic.api.v1.dto.Song;
@@ -20,11 +21,22 @@ public class PlayerService {
     public record PlayerState(boolean connected, boolean paused, TrackView nowPlaying, long positionMs,
                               boolean seekable, int volume, boolean hasPrevious, List<TrackView> queue) {}
 
+    /**
+     * Track length in ms, or -1 if unknown. Lavaplayer only knows the length when the HTTP stream reports it
+     * (it says Long.MAX_VALUE otherwise, e.g. for transcoded streams), so fall back to Subsonic's duration.
+     */
+    static long durationOf(AudioTrack t) {
+        long d = t.getDuration();
+        if (d > 0 && d != Units.DURATION_MS_UNKNOWN) return d;
+        if (t.getUserData() instanceof Song s && s.duration() != null && s.duration() > 0) return s.duration() * 1000L;
+        return -1;
+    }
+
     private static TrackView view(AudioTrack t, AudioTrackScheduler sched) {
         String uid = sched.idOf(t);
         Object data = t.getUserData();
-        if (data instanceof Song s) return new TrackView(uid, s.id(), s.title(), s.artist(), s.album(), t.getDuration());
-        return new TrackView(uid, null, t.getInfo().title, t.getInfo().author, null, t.getDuration());
+        if (data instanceof Song s) return new TrackView(uid, s.id(), s.title(), s.artist(), s.album(), durationOf(t));
+        return new TrackView(uid, null, t.getInfo().title, t.getInfo().author, null, durationOf(t));
     }
 
     public PlayerState state(GuildAudioManager m) {
@@ -69,7 +81,8 @@ public class PlayerService {
     public boolean seek(GuildAudioManager m, long positionMs) {
         AudioTrack t = m.getPlayer().getPlayingTrack();
         if (t == null || !t.isSeekable()) return false;
-        t.setPosition(Math.max(0, Math.min(positionMs, t.getDuration())));
+        long max = durationOf(t) > 0 ? durationOf(t) : Long.MAX_VALUE;
+        t.setPosition(Math.max(0, Math.min(positionMs, max)));
         return true;
     }
 
