@@ -61,7 +61,15 @@ dependencies {
 	implementation(platform("me.paulschwarz:spring-dotenv-bom:5.1.0"))
 	implementation("me.paulschwarz:springboot4-dotenv")
 	implementation "com.discord4j:discord4j-core:3.3.4"
-	implementation 'dev.arbjerg:lavaplayer:2.2.7'
+	implementation('dev.arbjerg:lavaplayer:2.2.7') {
+		// lavaplayer 2.2.7 requests vulnerable org.json:json 20240303 and rhino 1.7.14. GitHub's dependency graph records
+		// requested versions (Dependabot alerts), so drop those edges and declare the patched versions directly below.
+		exclude group: 'org.json', module: 'json'
+		exclude group: 'org.mozilla', module: 'rhino-engine'
+		exclude group: 'org.mozilla', module: 'rhino'
+	}
+	implementation 'org.json:json:20260719'
+	implementation 'org.mozilla:rhino-engine:1.7.14.1' // pulls org.mozilla:rhino:1.7.14.1
 	implementation 'net.beardbot:subsonic-client:0.6.0'
 	implementation("io.netty:netty-buffer:4.2.21.Final")
 	implementation("moe.kyokobot.libdave:impl-jni:0.2.0")
