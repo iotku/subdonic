@@ -120,6 +120,7 @@ async function start() {
   let me;
   try { me = await api('/me'); } catch { return; }
   $('username').textContent = me.name + (me.botAdmin ? ' (admin)' : '');
+  if (me.botAdmin) $('adminlink').hidden = false;
   $('user').hidden = false; $('login').hidden = true; $('app').hidden = false;
   const guilds = await api('/guilds');
   $('noguilds').hidden = guilds.length > 0;

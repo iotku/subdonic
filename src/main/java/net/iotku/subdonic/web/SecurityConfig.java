@@ -42,7 +42,7 @@ public class SecurityConfig {
         http
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/api/v1/**").access((authn, ctx) -> new AuthorizationDecision(isInternalRequest(ctx.getRequest())))
-                .requestMatchers("/", "/index.html", "/app.js", "/style.css", "/error").permitAll()
+                .requestMatchers("/", "/index.html", "/app.js", "/admin.html", "/admin.js", "/style.css", "/error").permitAll()
                 .requestMatchers("/web/api/**").authenticated()
                 .anyRequest().denyAll())
             .oauth2Login(o -> o.defaultSuccessUrl("/", true))

@@ -13,6 +13,7 @@ import discord4j.core.object.entity.channel.*;
 import discord4j.core.spec.AudioChannelJoinSpec;
 import discord4j.core.spec.EmbedCreateSpec;
 import discord4j.voice.VoiceConnection;
+import net.iotku.subdonic.admin.UsageLog;
 import net.iotku.subdonic.api.v1.dto.Song;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -70,6 +71,7 @@ public class GuildAudioManager {
         scheduler.setOnTrackStart(track -> {
             // This code runs whenever a track starts playing
             Song song = (Song) track.getUserData(); // attached metadata
+            UsageLog.log("bot", null, null, guildId.asLong(), "track-start", song.artist() + " - " + song.title());
             sendNowPlayingEmbed(song);
         });
 

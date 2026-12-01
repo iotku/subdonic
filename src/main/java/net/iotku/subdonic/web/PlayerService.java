@@ -56,6 +56,12 @@ public class PlayerService {
         m.getPlayer().stopTrack();
     }
 
+    /** Clear everything and leave the voice channel. */
+    public void disconnect(GuildAudioManager m) {
+        clear(m);
+        m.getConnection().ifPresent(c -> c.disconnect().subscribe(null, e -> {}));
+    }
+
     public boolean next(GuildAudioManager m) { return m.getScheduler().skip(); }
 
     public boolean previous(GuildAudioManager m) { return m.getScheduler().previous(); }

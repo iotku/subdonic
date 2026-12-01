@@ -28,7 +28,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "subsonic.url=http://localhost:4040",
         "subsonic.user=test-user",
         "subsonic.pass=test-pass",
-        "subdonic.db.path=build/test-db/web-security.db"
+        "subdonic.db.path=build/test-db/${random.uuid}.db"
 })
 @Import(TestBot.class)
 class WebSecurityTests {

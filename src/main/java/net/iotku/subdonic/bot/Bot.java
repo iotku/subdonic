@@ -25,6 +25,8 @@ import java.util.Arrays;
 import java.util.Optional;
 
 import net.iotku.subdonic.ApiClient.Status;
+import net.iotku.subdonic.admin.AbuseControls;
+import net.iotku.subdonic.admin.UsageLog;
 
 
 @Component
@@ -97,6 +99,7 @@ public class Bot {
                     if (args.length == 0) return Mono.empty();
 
                     String[] cmdArgs = Arrays.copyOfRange(args, 1, args.length);
+                    if (!allowCommand(event, args[0].toLowerCase(), cmdArgs)) return Mono.empty();
                     logger.info("Attempting to run command: {}", Arrays.toString(args));
                     return Optional.ofNullable(Commands.get(args[0].toLowerCase()))
                             .map(command -> {
@@ -108,6 +111,30 @@ public class Bot {
                             })
                             .orElse(Mono.empty()); // TODO: Maybe add some user feedback that the command was not found
                 }).subscribe();
+    }
+
+    /** Bans, rate limits and usage logging for chat commands. @return false if the command must be ignored */
+    private boolean allowCommand(MessageCreateEvent event, String command, String[] args) {
+        Long userId = event.getMessage().getAuthor().map(u -> u.getId().asLong()).orElse(null);
+        String userName = event.getMessage().getAuthor().map(discord4j.core.object.entity.User::getUsername).orElse(null);
+        Long guildId = event.getGuildId().map(Snowflake::asLong).orElse(null);
+        AbuseControls abuse = AbuseControls.instance();
+        if (abuse == null || userId == null) return true;
+
+        boolean admin = ownerId != null && ownerId.equals(userId);
+        switch (abuse.check(userId, guildId, AbuseControls.Category.CHAT, admin)) {
+            case BANNED -> {
+                UsageLog.log("chat", userId, userName, guildId, "banned", command);
+                return false;
+            }
+            case RATE_LIMITED -> {
+                UsageLog.log("chat", userId, userName, guildId, "rate-limited", command);
+                return false;
+            }
+            case OK -> { }
+        }
+        UsageLog.log("chat", userId, userName, guildId, command, String.join(" ", args));
+        return true;
     }
 
     private void fetchOwnerId() {

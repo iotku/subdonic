@@ -29,6 +29,18 @@ Setup: in the Discord Developer Portal -> OAuth2, copy the client id/secret into
 behind a reverse proxy that sends `X-Forwarded-*` headers. State lives in a SQLite file (`SUBDONIC_DB_PATH`,
 default `data/subdonic.db`; mounted at `./data` in docker compose).
 
+### Admin page
+
+The bot's owner (the Discord application owner) gets an **Admin** link in the panel (`/admin.html`): usage stats
+(tracks played, active users/servers, top users/servers/songs, daily activity), live per-server playback, an event log
+(blocked attempts, forced actions), bans for users and servers, and force-disconnect / leave-server buttons.
+
+Abuse controls apply to the web panel and chat commands (the owner is exempt) and are configurable:
+`SUBDONIC_ACTIONS_PER_MINUTE` (60), `SUBDONIC_SEARCHES_PER_MINUTE` (12), `SUBDONIC_CHAT_COMMANDS_PER_MINUTE` (20),
+`SUBDONIC_MAX_QUEUE` (200 tracks per server), `SUBDONIC_RETENTION_DAYS` (90, how long usage events are kept).
+Chat commands, panel actions and tracks played are recorded in the SQLite database, including Discord user ids and
+names and the text of chat command arguments.
+
 ## Roadmap
 
 ### Done
