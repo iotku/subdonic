@@ -1,5 +1,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
+let defaultVolume = 45, volumeTimer = null, volumePending = null;
+let seekHold = null; // {pos, at}: lavaplayer seeks asynchronously, so replies right after a seek still carry the old position
 let guildId = null, state = null, stateAt = 0, seeking = false, volumeTouched = 0;
 
 function csrf() {
@@ -35,7 +37,13 @@ function showError(e) {
 
 function showLogin() { $('login').hidden = false; $('app').hidden = true; $('user').hidden = true; }
 
+const SEEK_HOLD_MS = 1500;
 function render(s) {
+  if (seekHold) {
+    const waited = performance.now() - seekHold.at;
+    if (waited < SEEK_HOLD_MS && s.nowPlaying) s = { ...s, positionMs: seekHold.pos + (s.paused ? 0 : waited) };
+    else seekHold = null;
+  }
   state = s; stateAt = performance.now();
   $('status').hidden = s.connected;
   if (!s.connected) $('status').textContent = 'The bot is not in a voice channel. Use !join in Discord first.';
@@ -49,7 +57,8 @@ function render(s) {
   $('dur').textContent = np ? fmtDur(np.durationMs) : '0:00';
   $('prev').disabled = !s.hasPrevious && !np;
   $('next').disabled = s.queue.length === 0;
-  if (performance.now() - volumeTouched > 1500) $('volume').value = s.volume;
+  defaultVolume = s.defaultVolume;
+  if (performance.now() - volumeTouched > 1500) setVolumeUi(s.volume);
   $('qcount').textContent = s.queue.length ? `(${s.queue.length})` : '';
   if (!dragging) renderQueue(s.queue);
   tick();
@@ -160,9 +169,38 @@ $('clear').onclick = () => post('clear');
 $('next').onclick = () => post('next');
 $('prev').onclick = () => post('previous');
 $('seek').oninput = e => { seeking = true; $('pos').textContent = fmt(+e.target.value); };
-$('seek').onchange = e => { seeking = false; post('seek', { positionMs: +e.target.value }); };
-$('volume').oninput = e => { volumeTouched = performance.now(); };
-$('volume').onchange = e => post('volume', { volume: +e.target.value });
+$('seek').onchange = e => {
+  seeking = false;
+  const pos = +e.target.value;
+  seekHold = { pos, at: performance.now() };
+  if (state) { state.positionMs = pos; stateAt = performance.now(); } // move the playhead immediately
+  tick();
+  post('seek', { positionMs: pos });
+  setTimeout(poll, SEEK_HOLD_MS + 100); // reconcile with the real position once the seek has landed
+};
+// Volume: detents at the default and every 25%, shown percentage, live (throttled) updates while dragging
+const VOLUME_SEND_MS = 100, SNAP_RADIUS = 2;
+function setVolumeUi(v) { $('volume').value = v; $('volpct').textContent = v + '%'; }
+function snapVolume(v) {
+  for (const d of [defaultVolume, 0, 25, 50, 75, 100]) if (Math.abs(v - d) <= SNAP_RADIUS) return d;
+  return v;
+}
+function sendVolume(v) {
+  volumePending = v;
+  if (volumeTimer) return; // a send is already scheduled; it will pick up the latest value
+  const flush = () => {
+    volumeTimer = null;
+    if (volumePending == null) return;
+    const val = volumePending; volumePending = null;
+    post('volume', { volume: val });
+    volumeTimer = setTimeout(() => { volumeTimer = null; if (volumePending != null) flush(); }, VOLUME_SEND_MS);
+  };
+  flush();
+}
+function changeVolume(v) { volumeTouched = performance.now(); setVolumeUi(v); sendVolume(v); }
+$('volume').oninput = e => changeVolume(snapVolume(+e.target.value));
+$('volume').ondblclick = () => changeVolume(defaultVolume);
+$('volreset').onclick = () => changeVolume(defaultVolume);
 $('logout').onclick = async () => {
   await fetch('/logout', { method: 'POST', headers: { 'X-XSRF-TOKEN': csrf() }, credentials: 'same-origin' });
   location.href = '/';

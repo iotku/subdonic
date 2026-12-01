@@ -19,7 +19,7 @@ public class PlayerService {
     public record TrackView(String uid, String id, String title, String artist, String album, long durationMs) {}
 
     public record PlayerState(boolean connected, boolean paused, TrackView nowPlaying, long positionMs,
-                              boolean seekable, int volume, boolean hasPrevious, List<TrackView> queue) {}
+                              boolean seekable, int volume, int defaultVolume, boolean hasPrevious, List<TrackView> queue) {}
 
     /**
      * Track length in ms, or -1 if unknown. Lavaplayer only knows the length when the HTTP stream reports it
@@ -53,6 +53,7 @@ public class PlayerService {
                 current == null ? 0 : current.getPosition(),
                 current != null && current.isSeekable(),
                 player.getVolume(),
+                GuildAudioManager.DEFAULT_VOLUME,
                 sched.hasPrevious(),
                 sched.snapshot().stream().map(t -> view(t, sched)).toList());
     }

@@ -35,6 +35,10 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 public class GuildAudioManager {
+    public static final int DEFAULT_VOLUME = 45;
+    // Volume is applied while decoding, so it only becomes audible once the already-buffered frames have played.
+    // Lavaplayer's default buffer is 5s; keep it small so volume changes feel immediate.
+    private static final int FRAME_BUFFER_MS = 1000;
     private static final AudioPlayerManager PLAYER_MANAGER;
     private final AudioPlayer player;
     private final AudioTrackScheduler scheduler;
@@ -50,6 +54,7 @@ public class GuildAudioManager {
         PLAYER_MANAGER = new DefaultAudioPlayerManager();
         // This is an optimization strategy that Discord4J can utilize to minimize allocations
         PLAYER_MANAGER.getConfiguration().setFrameBufferFactory(NonAllocatingAudioFrameBuffer::new);
+        PLAYER_MANAGER.setFrameBufferDuration(FRAME_BUFFER_MS);
         AudioSourceManagers.registerRemoteSources(PLAYER_MANAGER);
         AudioSourceManagers.registerLocalSource(PLAYER_MANAGER);
         PLAYER_MANAGER.getConfiguration()
@@ -64,7 +69,7 @@ public class GuildAudioManager {
 
     private GuildAudioManager(Snowflake guildId) {
         player = PLAYER_MANAGER.createPlayer();
-        player.setVolume(45);
+        player.setVolume(DEFAULT_VOLUME);
 
         // Build scheduler
         scheduler = new AudioTrackScheduler(player);

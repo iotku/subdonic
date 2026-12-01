@@ -37,7 +37,12 @@
       <button id="toggle" title="Play/Pause" aria-label="Play or pause">&#9654;</button>
       <button id="clear" title="Clear queue and stop playback" aria-label="Clear queue">Clear</button>
       <button id="next" title="Next" aria-label="Next">&#9197;</button>
-      <label class="vol">Vol <input id="volume" type="range" min="0" max="100" value="45" aria-label="Volume"></label>
+      <label class="vol">Vol
+        <input id="volume" type="range" min="0" max="100" value="45" step="1" list="voltics" aria-label="Volume" title="Double-click to reset">
+        <datalist id="voltics"><option value="0"></option><option value="25"></option><option value="50"></option><option value="75"></option><option value="100"></option></datalist>
+        <output id="volpct" for="volume">45%</output>
+        <button id="volreset" class="icon" title="Reset volume to default" aria-label="Reset volume">&#8634;</button>
+      </label>
     </div>
     <h2>Queue <small id="qcount"></small></h2>
     <ol id="queue"></ol>

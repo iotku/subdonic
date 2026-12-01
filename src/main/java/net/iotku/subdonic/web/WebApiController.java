@@ -76,6 +76,7 @@ public class WebApiController {
             UsageLog.log("web", uid, nameOf(user), guildId, "denied", action);
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "No access to this guild");
         }
+        if (cat == AbuseControls.Category.VOLUME) return GuildAudioManager.of(Snowflake.of(guildId)); // slider drags: don't spam the log
         log.info("web: user={} guild={} action={}", user.getName(), guildId, action);
         UsageLog.log("web", uid, nameOf(user), guildId, action, detail);
         return GuildAudioManager.of(Snowflake.of(guildId));
@@ -136,7 +137,7 @@ public class WebApiController {
     @PostMapping("/guilds/{guildId}/player/volume")
     public PlayerService.PlayerState volume(@AuthenticationPrincipal OAuth2User user, @PathVariable long guildId,
                                             @RequestBody VolumeRequest req) {
-        GuildAudioManager m = authorize(user, guildId, "volume");
+        GuildAudioManager m = authorize(user, guildId, "volume", null, AbuseControls.Category.VOLUME);
         players.volume(m, req.volume());
         return players.state(m);
     }

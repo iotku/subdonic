@@ -43,3 +43,6 @@ th, td { text-align:left; padding:.35rem .6rem; border-bottom:1px solid var(--li
 td.num { text-align:right; font-variant-numeric:tabular-nums; } td.warn { color:#ef4444; }
 select { font:inherit; padding:.3rem; border-radius:6px; border:1px solid var(--line); background:var(--bg); color:var(--fg); }
 .searchform select { flex:0 0 auto; }
+
+#volpct { min-width:3.5ch; text-align:right; font-variant-numeric:tabular-nums; color:var(--fg); }
+.vol input { width:140px; }

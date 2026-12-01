@@ -6,7 +6,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class AbuseControls {
     public enum Verdict { OK, BANNED, RATE_LIMITED }
-    public enum Category { ACTION, SEARCH, CHAT }
+    public enum Category { ACTION, SEARCH, CHAT, VOLUME }
 
     private static volatile AbuseControls instance;
 
@@ -40,6 +40,7 @@ public class AbuseControls {
             case ACTION -> props.actionsPerMinute();
             case SEARCH -> props.searchesPerMinute();
             case CHAT -> props.chatCommandsPerMinute();
+            case VOLUME -> props.actionsPerMinute() * 10; // a dragged slider sends many updates
         };
         return limiter.tryAcquire(category + ":" + userId, limit, System.currentTimeMillis())
                 ? Verdict.OK : Verdict.RATE_LIMITED;
