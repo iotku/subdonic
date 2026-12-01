@@ -1,0 +1,13 @@
+# Host build output and Gradle state: the image must build from source,
+# never reuse stale jars or task history from the host
+build/
+.gradle/
+
+# Secrets are supplied at runtime via env_file, never baked into the image
+.env
+
+.git/
+.github/
+.idea/
+*.iml
+docs/

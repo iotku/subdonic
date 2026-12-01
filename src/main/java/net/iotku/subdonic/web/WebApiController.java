@@ -14,7 +14,6 @@ import org.springframework.security.oauth2.core.user.OAuth2User;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.io.IOException;
 import java.util.List;
 
 @RestController
@@ -163,16 +162,9 @@ public class WebApiController {
         String query = q.trim();
         if (query.isEmpty() || query.length() > MAX_QUERY) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid query");
         authorize(user, guildId, "search", query, AbuseControls.Category.SEARCH);
-        try {
-            List<Song> results = Search.search3(query).stream().limit(MAX_RESULTS).toList();
-            catalog.remember(results);
-            return results;
-        } catch (IOException e) {
-            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Search failed", e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Search interrupted", e);
-        }
+        List<Song> results = Search.search3(query).stream().limit(MAX_RESULTS).toList();
+        catalog.remember(results);
+        return results;
     }
 
     /** Queue a song returned by a recent search. Loading is asynchronous, so the track may appear a moment later. */

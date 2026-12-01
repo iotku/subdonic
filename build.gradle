@@ -81,6 +81,11 @@ dependencies {
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
+// Only produce the executable boot jar, so the Dockerfile's build/libs/*.jar matches exactly one file
+tasks.named('jar') {
+	enabled = false
+}
+
 tasks.named('test') {
 	useJUnitPlatform()
 }

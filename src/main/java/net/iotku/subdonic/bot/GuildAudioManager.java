@@ -18,6 +18,7 @@ import net.iotku.subdonic.api.v1.dto.Song;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.core.Disposable;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.net.URLEncoder;
@@ -28,15 +29,17 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 
 public class GuildAudioManager {
     private static final AudioPlayerManager PLAYER_MANAGER;
     private final AudioPlayer player;
     private final AudioTrackScheduler scheduler;
     private final LavaPlayerAudioProvider provider;
-    private VoiceConnection voiceConnection;
+    private volatile VoiceConnection voiceConnection; // null when not connected (cleared when the bot leaves)
     private final Snowflake guildId;
     private Snowflake lastTextChannel; // store last channel a command came from
     private Snowflake preferredTextChannel; // e.g. a bot-only channel
@@ -191,6 +194,9 @@ public class GuildAudioManager {
                                     Disposable l = listenerRef.getAndSet(null);
                                     if (l != null && !l.isDisposed()) l.dispose();
 
+                                    // Forget the connection, unless a newer one already replaced it
+                                    if (voiceConnection == conn) voiceConnection = null;
+
                                     log.info("Bot left channel, cleaned up listener and timers");
                                     return Mono.empty();
                                 }
@@ -218,6 +224,63 @@ public class GuildAudioManager {
 
                     return Mono.just(conn);
                 });
+    }
+
+    /**
+     * Leave the voice channel, if connected: tell Discord the bot left (so it doesn't linger in the channel), then
+     * close the voice connection.
+     * <p>
+     * The leave is only queued for the gateway, so callers about to log out must wait for Discord to confirm it
+     * (see {@code Bot#shutdown}); logging out straight away can drop it.
+     * @return a {@code Mono} that completes once the leave is queued and the voice connection closed
+     */
+    public Mono<Void> disconnect() {
+        VoiceConnection conn = voiceConnection;
+        voiceConnection = null;
+        if (conn == null) return Mono.empty();
+
+        Mono<Void> leave = conn.getChannelId()
+                .flatMap(channelId -> Bot.getClient().getChannelById(channelId))
+                .ofType(AudioChannel.class)
+                .flatMap(AudioChannel::sendDisconnectVoiceState)
+                .onErrorResume(e -> {
+                    log.warn("Failed to send voice leave in guild {}: {}", guildId.asString(), e.getMessage());
+                    return Mono.empty();
+                });
+        return leave.then(conn.disconnect());
+    }
+
+    /**
+     * Leave every voice channel the bot is connected to, e.g. before shutting down.
+     * @return a {@code Mono} that completes once every guild has been disconnected (failures are logged, not thrown)
+     */
+    public static Mono<Void> disconnectAll() {
+        return Flux.fromIterable(MANAGERS.values())
+                .flatMap(manager -> manager.disconnect()
+                        .onErrorResume(e -> {
+                            log.warn("Failed to disconnect from voice in guild {}: {}", manager.guildId.asString(), e.getMessage());
+                            return Mono.empty();
+                        }))
+                .then();
+    }
+
+    /**
+     * @return the ids of guilds this process holds a voice connection in
+     */
+    public static Set<Snowflake> connectedGuildIds() {
+        return MANAGERS.values().stream()
+                .filter(manager -> manager.voiceConnection != null)
+                .map(manager -> manager.guildId)
+                .collect(Collectors.toUnmodifiableSet());
+    }
+
+    /**
+     * Whether this process holds a voice connection for the guild. Discord may still show the bot in a channel
+     * without one, e.g. left over from before a restart.
+     */
+    public static boolean hasConnection(Snowflake guildId) {
+        GuildAudioManager manager = MANAGERS.get(guildId);
+        return manager != null && manager.voiceConnection != null;
     }
 
     // getters
