@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Subdonic</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <h1>Subdonic</h1>
+  <div id="user" hidden><a id="adminlink" href="/admin.html" hidden>Admin</a> <span id="username"></span> <button id="logout" class="link">Log out</button></div>
+</header>
+
+<main id="login" hidden>
+  <p>Log in with Discord to control the bot in your servers.</p>
+  <a class="btn" href="/oauth2/authorization/discord">Log in with Discord</a>
+</main>
+
+<main id="app" hidden>
+  <nav id="guilds" aria-label="Servers"></nav>
+  <p id="noguilds" hidden>No servers available. You need the bot role (or administrator) in a server the bot is in.</p>
+
+  <section id="player" hidden>
+    <div id="status" class="status" hidden></div>
+    <div class="now">
+      <img id="art" class="art" alt="" hidden>
+      <div class="nowtext">
+        <div id="title" class="title">Nothing playing</div>
+        <div id="meta" class="meta"></div>
+      </div>
+    </div>
+    <div class="seek">
+      <span id="pos">0:00</span>
+      <input id="seek" type="range" min="0" max="0" value="0" step="1000" aria-label="Seek">
+      <span id="dur">0:00</span>
+    </div>
+    <div class="controls">
+      <button id="prev" title="Previous" aria-label="Previous">&#9198;</button>
+      <button id="toggle" title="Play/Pause" aria-label="Play or pause">&#9654;</button>
+      <button id="clear" title="Clear queue and stop playback" aria-label="Clear queue">Clear</button>
+      <button id="next" title="Next" aria-label="Next">&#9197;</button>
+      <label class="vol">Vol
+        <input id="volume" type="range" min="0" max="100" value="45" step="1" list="voltics" aria-label="Volume" title="Double-click to reset">
+        <datalist id="voltics"><option value="0"></option><option value="25"></option><option value="50"></option><option value="75"></option><option value="100"></option></datalist>
+        <output id="volpct" for="volume">45%</output>
+        <button id="volreset" class="icon" title="Reset volume to default" aria-label="Reset volume">&#8634;</button>
+      </label>
+    </div>
+    <h2>Queue <small id="qcount"></small></h2>
+    <ol id="queue"></ol>
+    <p id="qempty" class="meta">The queue is empty. Drag items to reorder.</p>
+
+    <h2>Add songs</h2>
+    <form id="searchform" class="searchform">
+      <input id="q" type="search" maxlength="100" placeholder="Search title, artist or album" aria-label="Search" required>
+      <button type="submit">Search</button>
+    </form>
+    <p id="searchmsg" class="meta" hidden></p>
+    <ul id="results"></ul>
+  </section>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

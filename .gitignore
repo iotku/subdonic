@@ -37,3 +37,6 @@ out/
 .vscode/
 
 .env
+
+# Local SQLite data
+/data/

@@ -5,6 +5,7 @@ import com.sedmelluq.discord.lavaplayer.tools.FriendlyException;
 import com.sedmelluq.discord.lavaplayer.track.AudioPlaylist;
 import com.sedmelluq.discord.lavaplayer.track.AudioTrack;
 import discord4j.common.util.Snowflake;
+import net.iotku.subdonic.admin.AbuseControls;
 import net.iotku.subdonic.api.v1.dto.Song;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -21,6 +22,11 @@ public class TrackLoadHandler implements AudioLoadResultHandler {
 
     @Override
     public void trackLoaded(AudioTrack track) {
+        AbuseControls abuse = AbuseControls.instance();
+        if (abuse != null && manager.getScheduler().getQueue().size() >= abuse.maxQueue()) {
+            log.warn("Queue full ({}), dropping {}", abuse.maxQueue(), song);
+            return;
+        }
         track.setUserData(song);
         manager.getScheduler().play(track);
     }

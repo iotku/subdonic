@@ -8,5 +8,7 @@ services:
    #   SUBSONIC_URL: "https://your-subsonic-server"
    #   SUBSONIC_USER: "username"
    #   SUBSONIC_PASS: "password123"
+    volumes:
+      - ./data:/app/data # SQLite database (SUBDONIC_DB_PATH, default data/subdonic.db)
     ports:
       - "8080:8080" # Expose Springboot port, optional

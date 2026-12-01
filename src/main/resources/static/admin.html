@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Subdonic admin</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <h1><a href="/">Subdonic</a> <small>admin</small></h1>
+  <div><label>Period <select id="days"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option></select></label></div>
+</header>
+<main class="wide" id="main" hidden>
+  <div id="status" class="status" hidden></div>
+  <section class="tiles" id="tiles"></section>
+
+  <h2>Activity per day</h2>
+  <div id="chart" class="chart" role="img" aria-label="Daily activity"></div>
+  <p class="legend"><span class="k tracks"></span>tracks played <span class="k actions"></span>user actions <span class="k blocked"></span>blocked</p>
+
+  <div class="cols">
+    <section><h2>Top users</h2><table id="topUsers"></table></section>
+    <section><h2>Top servers</h2><table id="topGuilds"></table></section>
+    <section><h2>Top songs</h2><table id="topSongs"></table></section>
+  </div>
+
+  <h2>Servers (live)</h2>
+  <table id="guilds"></table>
+
+  <h2>Bans</h2>
+  <form id="banform" class="searchform">
+    <select id="bankind" aria-label="Kind"><option value="user">User</option><option value="guild">Server</option></select>
+    <input id="banid" inputmode="numeric" pattern="[0-9]+" placeholder="Discord id" required aria-label="Discord id">
+    <input id="banreason" maxlength="200" placeholder="Reason (optional)" aria-label="Reason">
+    <button type="submit">Ban</button>
+  </form>
+  <table id="bans"></table>
+
+  <h2>Events</h2>
+  <label>Show <select id="filter">
+    <option value="blocked">blocked (denied, banned, rate-limited)</option>
+    <option value="all">everything</option>
+    <option value="track-start">tracks played</option>
+    <option value="ban">bans</option>
+    <option value="force-disconnect">forced disconnects</option>
+  </select></label>
+  <table id="events"></table>
+</main>
+<p id="denied" hidden class="wide">This page is for the bot's owner. <a href="/">Back</a></p>
+<script src="/admin.js"></script>
+</body>
+</html>

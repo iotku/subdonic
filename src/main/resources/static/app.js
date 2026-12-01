@@ -1,0 +1,222 @@
+'use strict';
+const $ = id => document.getElementById(id);
+let defaultVolume = 45, volumeTimer = null, volumePending = null;
+let seekHold = null; // {pos, at}: lavaplayer seeks asynchronously, so replies right after a seek still carry the old position
+let guildId = null, state = null, stateAt = 0, seeking = false, volumeTouched = 0;
+
+function csrf() {
+  const m = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]*)/);
+  return m ? decodeURIComponent(m[1]) : '';
+}
+
+async function api(path, opts = {}) {
+  const headers = { 'X-XSRF-TOKEN': csrf() };
+  if (opts.body) headers['Content-Type'] = 'application/json';
+  const res = await fetch('/web/api' + path, { credentials: 'same-origin', ...opts, headers });
+  if (res.status === 401) { showLogin(); throw new Error('unauthenticated'); }
+  if (!res.ok) throw new Error(res.status + ' ' + (await res.text()).slice(0, 200));
+  return res.json();
+}
+
+const guildApi = (path, opts) => api(`/guilds/${guildId}${path}`, opts);
+const send = (path, method, body) => guildApi(path, { method, body: body === undefined ? undefined : JSON.stringify(body) }).then(render, showError);
+
+const post = (action, body) => api(`/guilds/${guildId}/player/${action}`,
+  { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) }).then(render, showError);
+
+function fmt(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+}
+
+// Album art is fetched through our own origin (/web/api/art/...), never directly from Subsonic or any third party
+function setArt(img, id) {
+  if (!id) { img.hidden = true; img.removeAttribute('src'); return; }
+  const src = '/web/api/art/' + encodeURIComponent(id);
+  if (img.getAttribute('src') !== src) { img.hidden = false; img.src = src; }
+  img.onerror = () => { img.hidden = true; };
+}
+
+const fmtDur = ms => ms > 0 ? fmt(ms) : '\u2013:\u2013\u2013'; // -1 = length unknown
+
+function showError(e) {
+  const el = $('status'); el.hidden = false; el.textContent = 'Error: ' + e.message;
+}
+
+function showLogin() { $('login').hidden = false; $('app').hidden = true; $('user').hidden = true; }
+
+const SEEK_HOLD_MS = 1500;
+function render(s) {
+  if (seekHold) {
+    const waited = performance.now() - seekHold.at;
+    if (waited < SEEK_HOLD_MS && s.nowPlaying) s = { ...s, positionMs: seekHold.pos + (s.paused ? 0 : waited) };
+    else seekHold = null;
+  }
+  state = s; stateAt = performance.now();
+  $('status').hidden = s.connected;
+  if (!s.connected) $('status').textContent = 'The bot is not in a voice channel. Use !join in Discord first.';
+  const np = s.nowPlaying;
+  setArt($('art'), np && np.coverArt);
+  $('title').textContent = np ? np.title : 'Nothing playing';
+  $('meta').textContent = np ? [np.artist, np.album].filter(Boolean).join(' — ') : '';
+  $('toggle').textContent = (np && !s.paused) ? '⏸' : '▶';
+  const known = np && np.durationMs > 0;
+  $('seek').disabled = !s.seekable || !known;
+  $('seek').max = known ? np.durationMs : 0;
+  $('dur').textContent = np ? fmtDur(np.durationMs) : '0:00';
+  $('prev').disabled = !s.hasPrevious && !np;
+  $('next').disabled = s.queue.length === 0;
+  defaultVolume = s.defaultVolume;
+  if (performance.now() - volumeTouched > 1500) setVolumeUi(s.volume);
+  $('qcount').textContent = s.queue.length ? `(${s.queue.length})` : '';
+  if (!dragging) renderQueue(s.queue);
+  tick();
+}
+
+let dragging = null;
+function iconButton(label, title, fn) {
+  const b = document.createElement('button');
+  b.className = 'icon'; b.textContent = label; b.title = title; b.setAttribute('aria-label', title); b.onclick = fn;
+  return b;
+}
+
+function renderQueue(queue) {
+  $('qempty').hidden = queue.length > 0;
+  const q = $('queue'); q.replaceChildren();
+  queue.forEach((t, i) => {
+    const li = document.createElement('li');
+    li.draggable = true; li.dataset.uid = t.uid;
+    const thumb = document.createElement('img'); thumb.className = 'thumb'; thumb.alt = ''; thumb.loading = 'lazy'; thumb.draggable = false;
+    setArt(thumb, t.coverArt);
+    const text = document.createElement('span'); text.className = 'grow';
+    text.append(t.title || '(unknown)');
+    const sp = document.createElement('span');
+    sp.textContent = ' \u2014 ' + [t.artist, t.durationMs > 0 ? fmt(t.durationMs) : null].filter(Boolean).join(' \u00b7 ');
+    text.append(sp);
+    li.append(thumb, text,
+      iconButton('\u25B2', 'Move up', () => send(`/queue/${t.uid}/move`, 'POST', { index: i - 1 })),
+      iconButton('\u25BC', 'Move down', () => send(`/queue/${t.uid}/move`, 'POST', { index: i + 1 })),
+      iconButton('\u2715', 'Remove', () => send(`/queue/${t.uid}`, 'DELETE')));
+    li.ondragstart = e => { dragging = t.uid; li.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.uid); };
+    li.ondragend = () => { dragging = null; li.classList.remove('dragging'); poll(); };
+    li.ondragover = e => { if (dragging) { e.preventDefault(); li.classList.add('over'); } };
+    li.ondragleave = () => li.classList.remove('over');
+    li.ondrop = e => {
+      e.preventDefault(); li.classList.remove('over');
+      const uid = dragging; dragging = null;
+      if (uid && uid !== t.uid) send(`/queue/${uid}/move`, 'POST', { index: i });
+    };
+    q.append(li);
+  });
+}
+
+function tick() {
+  if (!state || seeking) return;
+  const np = state.nowPlaying;
+  let pos = state.positionMs;
+  if (np && !state.paused) pos += performance.now() - stateAt;
+  if (np && np.durationMs > 0) pos = Math.min(pos, np.durationMs);
+  $('pos').textContent = fmt(np ? pos : 0);
+  $('seek').value = np && np.durationMs > 0 ? pos : 0;
+}
+
+async function poll() {
+  if (!guildId) return;
+  try { render(await api(`/guilds/${guildId}/player`)); } catch (e) { if (e.message !== 'unauthenticated') showError(e); }
+}
+
+function selectGuild(id) {
+  guildId = id; state = null;
+  for (const b of $('guilds').children) b.classList.toggle('active', b.dataset.id === id);
+  $('player').hidden = false;
+  poll();
+}
+
+async function start() {
+  let me;
+  try { me = await api('/me'); } catch { return; }
+  $('username').textContent = me.name + (me.botAdmin ? ' (admin)' : '');
+  if (me.botAdmin) $('adminlink').hidden = false;
+  $('user').hidden = false; $('login').hidden = true; $('app').hidden = false;
+  const guilds = await api('/guilds');
+  $('noguilds').hidden = guilds.length > 0;
+  for (const g of guilds) {
+    const b = document.createElement('button'); b.dataset.id = g.id;
+    if (g.iconUrl) { const i = document.createElement('img'); i.src = g.iconUrl; i.alt = ''; b.append(i); }
+    b.append(g.name);
+    b.onclick = () => selectGuild(g.id);
+    $('guilds').append(b);
+  }
+  if (guilds.length) selectGuild(guilds[0].id);
+}
+
+$('searchform').onsubmit = async e => {
+  e.preventDefault();
+  const msg = $('searchmsg'), list = $('results');
+  msg.hidden = false; msg.textContent = 'Searching\u2026'; list.replaceChildren();
+  try {
+    const songs = await guildApi('/search?q=' + encodeURIComponent($('q').value));
+    msg.hidden = songs.length > 0; msg.textContent = 'No results.';
+    for (const s of songs) {
+      const li = document.createElement('li');
+      const text = document.createElement('div'); text.className = 'grow';
+      text.append(s.title || '(unknown)');
+      const small = document.createElement('small');
+      small.textContent = [s.artist, s.album].filter(Boolean).join(' \u2014 ');
+      text.append(small);
+      const add = document.createElement('button'); add.textContent = 'Add';
+      add.onclick = async () => {
+        add.disabled = true;
+        try { await guildApi('/queue', { method: 'POST', body: JSON.stringify({ songId: s.id }) }); add.textContent = 'Added'; setTimeout(poll, 800); }
+        catch (err) { add.disabled = false; showError(err); }
+      };
+      li.append(text, add); list.append(li);
+    }
+  } catch (err) { msg.textContent = 'Search failed: ' + err.message; }
+};
+
+$('toggle').onclick = () => post(state && state.nowPlaying && !state.paused ? 'pause' : 'resume');
+$('clear').onclick = () => post('clear');
+$('next').onclick = () => post('next');
+$('prev').onclick = () => post('previous');
+$('seek').oninput = e => { seeking = true; $('pos').textContent = fmt(+e.target.value); };
+$('seek').onchange = e => {
+  seeking = false;
+  const pos = +e.target.value;
+  seekHold = { pos, at: performance.now() };
+  if (state) { state.positionMs = pos; stateAt = performance.now(); } // move the playhead immediately
+  tick();
+  post('seek', { positionMs: pos });
+  setTimeout(poll, SEEK_HOLD_MS + 100); // reconcile with the real position once the seek has landed
+};
+// Volume: detents at the default and every 25%, shown percentage, live (throttled) updates while dragging
+const VOLUME_SEND_MS = 100, SNAP_RADIUS = 2;
+function setVolumeUi(v) { $('volume').value = v; $('volpct').textContent = v + '%'; }
+function snapVolume(v) {
+  for (const d of [defaultVolume, 0, 25, 50, 75, 100]) if (Math.abs(v - d) <= SNAP_RADIUS) return d;
+  return v;
+}
+function sendVolume(v) {
+  volumePending = v;
+  if (volumeTimer) return; // a send is already scheduled; it will pick up the latest value
+  const flush = () => {
+    volumeTimer = null;
+    if (volumePending == null) return;
+    const val = volumePending; volumePending = null;
+    post('volume', { volume: val });
+    volumeTimer = setTimeout(() => { volumeTimer = null; if (volumePending != null) flush(); }, VOLUME_SEND_MS);
+  };
+  flush();
+}
+function changeVolume(v) { volumeTouched = performance.now(); setVolumeUi(v); sendVolume(v); }
+$('volume').oninput = e => changeVolume(snapVolume(+e.target.value));
+$('volume').ondblclick = () => changeVolume(defaultVolume);
+$('volreset').onclick = () => changeVolume(defaultVolume);
+$('logout').onclick = async () => {
+  await fetch('/logout', { method: 'POST', headers: { 'X-XSRF-TOKEN': csrf() }, credentials: 'same-origin' });
+  location.href = '/';
+};
+
+setInterval(() => { if (!dragging) poll(); }, 2000);
+setInterval(tick, 250);
+start();

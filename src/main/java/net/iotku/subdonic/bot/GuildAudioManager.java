@@ -13,6 +13,7 @@ import discord4j.core.object.entity.channel.*;
 import discord4j.core.spec.AudioChannelJoinSpec;
 import discord4j.core.spec.EmbedCreateSpec;
 import discord4j.voice.VoiceConnection;
+import net.iotku.subdonic.admin.UsageLog;
 import net.iotku.subdonic.api.v1.dto.Song;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -34,6 +35,10 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 public class GuildAudioManager {
+    public static final int DEFAULT_VOLUME = 45;
+    // Volume is applied while decoding, so it only becomes audible once the already-buffered frames have played.
+    // Lavaplayer's default buffer is 5s; keep it small so volume changes feel immediate.
+    private static final int FRAME_BUFFER_MS = 1000;
     private static final AudioPlayerManager PLAYER_MANAGER;
     private final AudioPlayer player;
     private final AudioTrackScheduler scheduler;
@@ -49,6 +54,7 @@ public class GuildAudioManager {
         PLAYER_MANAGER = new DefaultAudioPlayerManager();
         // This is an optimization strategy that Discord4J can utilize to minimize allocations
         PLAYER_MANAGER.getConfiguration().setFrameBufferFactory(NonAllocatingAudioFrameBuffer::new);
+        PLAYER_MANAGER.setFrameBufferDuration(FRAME_BUFFER_MS);
         AudioSourceManagers.registerRemoteSources(PLAYER_MANAGER);
         AudioSourceManagers.registerLocalSource(PLAYER_MANAGER);
         PLAYER_MANAGER.getConfiguration()
@@ -63,7 +69,7 @@ public class GuildAudioManager {
 
     private GuildAudioManager(Snowflake guildId) {
         player = PLAYER_MANAGER.createPlayer();
-        player.setVolume(45);
+        player.setVolume(DEFAULT_VOLUME);
 
         // Build scheduler
         scheduler = new AudioTrackScheduler(player);
@@ -73,6 +79,7 @@ public class GuildAudioManager {
         scheduler.setOnTrackStart(track -> {
             // This code runs whenever a track starts playing
             Song song = (Song) track.getUserData(); // attached metadata
+            UsageLog.log("bot", null, null, guildId.asLong(), "track-start", song.artist() + " - " + song.title());
             sendNowPlayingEmbed(song);
         });
 

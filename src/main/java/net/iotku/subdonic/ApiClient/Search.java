@@ -27,6 +27,13 @@ public class Search {
     }
 
     public static List<Song> search3(MessageCtx ctx, String query) {
+        List<Song> ranked = search3(query);
+        log.info("({}:{}) {}: {} results found for search {}", ctx.guildId().asLong(), ctx.channelId().asLong(), ctx.memberId().asLong(), ranked.size(), query);
+        return ranked;
+    }
+
+    /** Search and rank songs without a chat context (e.g. from the web panel). */
+    public static List<Song> search3(String query) {
         List<Song> results;
         try {
             results = service().search3(query);
@@ -34,7 +41,6 @@ public class Search {
             log.warn("Subsonic search failed: {}", e.getMessage());
             return Collections.emptyList();
         }
-        log.info("({}:{}) {}: {} results found for search {}", ctx.guildId().asLong(), ctx.channelId().asLong(), ctx.memberId().asLong(), results.size(), query);
 
         // Rank songs and return
         return results.stream()
