@@ -37,9 +37,16 @@ public class AudioTrackScheduler extends AudioEventAdapter {
         this.player = player;
     }
 
+    /** Load a Subsonic song by its stream URL and queue it. YouTube songs go through YoutubeService instead. */
     public static Song loadTrack(Song song, Snowflake guildId) {
+        if (song.isYoutube()) throw new IllegalArgumentException("YouTube songs are loaded by YoutubeService");
         GuildAudioManager.getPlayerManager().loadItem(getStreamUrl(song), new TrackLoadHandler(song, guildId));
         return song;
+    }
+
+    /** Queue a track that was already loaded elsewhere (e.g. YouTube), with the same queue cap as loadTrack. */
+    public static void queueLoaded(AudioTrack track, Song song, Snowflake guildId) {
+        new TrackLoadHandler(song, guildId).trackLoaded(track);
     }
 
     public Queue<AudioTrack> getQueue() {

@@ -55,7 +55,9 @@ public class GuildAudioManager {
         // This is an optimization strategy that Discord4J can utilize to minimize allocations
         PLAYER_MANAGER.getConfiguration().setFrameBufferFactory(NonAllocatingAudioFrameBuffer::new);
         PLAYER_MANAGER.setFrameBufferDuration(FRAME_BUFFER_MS);
-        AudioSourceManagers.registerRemoteSources(PLAYER_MANAGER);
+        // Leave out lavaplayer's deprecated built-in YouTube source: YouTube is handled by YoutubeService (web panel only)
+        AudioSourceManagers.registerRemoteSources(PLAYER_MANAGER,
+                com.sedmelluq.discord.lavaplayer.source.youtube.YoutubeAudioSourceManager.class);
         AudioSourceManagers.registerLocalSource(PLAYER_MANAGER);
         PLAYER_MANAGER.getConfiguration()
                 .setFrameBufferFactory(NonAllocatingAudioFrameBuffer::new);
