@@ -133,6 +133,17 @@ class WebSecurityTests {
     }
 
     @Test
+    void youtubeIsOffByDefault() throws Exception {
+        when(access.canControl(42L, 8L)).thenReturn(true);
+        mvc.perform(get("/web/api/me").with(user("42"))).andExpect(jsonPath("$.youtube").value(false));
+        mvc.perform(get("/web/api/guilds/8/youtube/search").param("q", "song").with(user("42"))).andExpect(status().isNotFound());
+        mvc.perform(post("/web/api/guilds/8/queue").with(user("42")).with(csrf())
+                        .contentType("application/json").content("{\"songId\":\"dQw4w9WgXcQ\",\"source\":\"youtube\"}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/web/api/yt-art/dQw4w9WgXcQ").with(user("42"))).andExpect(status().isNotFound());
+    }
+
+    @Test
     void artRequiresLoginAndOnlyServesKnownIds() throws Exception {
         mvc.perform(get("/web/api/art/mf-123")).andExpect(status().isUnauthorized());
         mvc.perform(get("/web/api/art/mf-123").with(user("42"))).andExpect(status().isNotFound()); // never returned by a search

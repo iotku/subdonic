@@ -2,6 +2,7 @@
 const $ = id => document.getElementById(id);
 let defaultVolume = 45, volumeTimer = null, volumePending = null;
 let seekHold = null; // {pos, at}: lavaplayer seeks asynchronously, so replies right after a seek still carry the old position
+let ytMaxMinutes = 0;
 let guildId = null, state = null, stateAt = 0, seeking = false, volumeTouched = 0;
 
 function csrf() {
@@ -29,10 +30,11 @@ function fmt(ms) {
   return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 }
 
-// Album art is fetched through our own origin (/web/api/art/...), never directly from Subsonic or any third party
-function setArt(img, id) {
+// Album art and YouTube thumbnails are fetched through our own origin (/web/api/art/..., /web/api/yt-art/...),
+// never directly from Subsonic or any third party
+function setArt(img, id, source) {
   if (!id) { img.hidden = true; img.removeAttribute('src'); return; }
-  const src = '/web/api/art/' + encodeURIComponent(id);
+  const src = (source === 'YOUTUBE' ? '/web/api/yt-art/' : '/web/api/art/') + encodeURIComponent(id);
   if (img.getAttribute('src') !== src) { img.hidden = false; img.src = src; }
   img.onerror = () => { img.hidden = true; };
 }
@@ -56,8 +58,9 @@ function render(s) {
   $('status').hidden = s.connected;
   if (!s.connected) $('status').textContent = 'The bot is not in a voice channel. Use !join in Discord first.';
   const np = s.nowPlaying;
-  setArt($('art'), np && np.coverArt);
-  $('title').textContent = np ? np.title : 'Nothing playing';
+  setArt($('art'), np && np.coverArt, np && np.source);
+  $('title').replaceChildren(np ? np.title : 'Nothing playing');
+  if (np && np.source === 'YOUTUBE') $('title').append(' ', ytBadge());
   $('meta').textContent = np ? [np.artist, np.album].filter(Boolean).join(' — ') : '';
   $('toggle').textContent = (np && !s.paused) ? '⏸' : '▶';
   const known = np && np.durationMs > 0;
@@ -71,6 +74,11 @@ function render(s) {
   $('qcount').textContent = s.queue.length ? `(${s.queue.length})` : '';
   if (!dragging) renderQueue(s.queue);
   tick();
+}
+
+function ytBadge() {
+  const b = document.createElement('span'); b.className = 'badge'; b.textContent = 'YouTube';
+  return b;
 }
 
 let dragging = null;
@@ -87,9 +95,10 @@ function renderQueue(queue) {
     const li = document.createElement('li');
     li.draggable = true; li.dataset.uid = t.uid;
     const thumb = document.createElement('img'); thumb.className = 'thumb'; thumb.alt = ''; thumb.loading = 'lazy'; thumb.draggable = false;
-    setArt(thumb, t.coverArt);
+    setArt(thumb, t.coverArt, t.source);
     const text = document.createElement('span'); text.className = 'grow';
     text.append(t.title || '(unknown)');
+    if (t.source === 'YOUTUBE') text.append(' ', ytBadge());
     const sp = document.createElement('span');
     sp.textContent = ' \u2014 ' + [t.artist, t.durationMs > 0 ? fmt(t.durationMs) : null].filter(Boolean).join(' \u00b7 ');
     text.append(sp);
@@ -137,6 +146,7 @@ async function start() {
   try { me = await api('/me'); } catch { return; }
   $('username').textContent = me.name + (me.botAdmin ? ' (admin)' : '');
   if (me.botAdmin) $('adminlink').hidden = false;
+  if (me.youtube) { $('source').hidden = false; ytMaxMinutes = me.youtubeMaxMinutes; }
   $('user').hidden = false; $('login').hidden = true; $('app').hidden = false;
   const guilds = await api('/guilds');
   $('noguilds').hidden = guilds.length > 0;
@@ -155,24 +165,39 @@ $('searchform').onsubmit = async e => {
   const msg = $('searchmsg'), list = $('results');
   msg.hidden = false; msg.textContent = 'Searching\u2026'; list.replaceChildren();
   try {
-    const songs = await guildApi('/search?q=' + encodeURIComponent($('q').value));
+    const yt = $('source').value === 'youtube';
+    const songs = await guildApi((yt ? '/youtube/search?q=' : '/search?q=') + encodeURIComponent($('q').value));
     msg.hidden = songs.length > 0; msg.textContent = 'No results.';
     for (const s of songs) {
       const li = document.createElement('li');
+      const thumb = document.createElement('img'); thumb.className = 'thumb'; thumb.alt = ''; thumb.loading = 'lazy';
+      setArt(thumb, s.coverArt, s.source);
       const text = document.createElement('div'); text.className = 'grow';
       text.append(s.title || '(unknown)');
       const small = document.createElement('small');
-      small.textContent = [s.artist, s.album].filter(Boolean).join(' \u2014 ');
+      small.textContent = [s.artist, yt ? null : s.album, yt && s.duration ? fmt(s.duration * 1000) : null]
+        .filter(Boolean).join(' \u2014 ');
       text.append(small);
       const add = document.createElement('button'); add.textContent = 'Add';
       add.onclick = async () => {
         add.disabled = true;
-        try { await guildApi('/queue', { method: 'POST', body: JSON.stringify({ songId: s.id }) }); add.textContent = 'Added'; setTimeout(poll, 800); }
+        try {
+          await guildApi('/queue', { method: 'POST', body: JSON.stringify({ songId: s.id, source: s.source }) });
+          add.textContent = 'Added'; setTimeout(poll, yt ? 2500 : 800); // YouTube takes longer to load
+        }
         catch (err) { add.disabled = false; showError(err); }
       };
-      li.append(text, add); list.append(li);
+      li.append(thumb, text, add); list.append(li);
     }
   } catch (err) { msg.textContent = 'Search failed: ' + err.message; }
+};
+
+$('source').onchange = () => {
+  const yt = $('source').value === 'youtube';
+  $('q').placeholder = !yt ? 'Search title, artist or album'
+    : 'Search YouTube or paste a video link' + (ytMaxMinutes ? ` (up to ${ytMaxMinutes} min)` : '');
+  $('q').maxLength = yt ? 200 : 100;
+  $('results').replaceChildren(); $('searchmsg').hidden = true;
 };
 
 $('toggle').onclick = () => post(state && state.nowPlaying && !state.paused ? 'pause' : 'resume');

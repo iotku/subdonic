@@ -53,6 +53,10 @@
 
     <h2>Add songs</h2>
     <form id="searchform" class="searchform">
+      <select id="source" aria-label="Search source" hidden>
+        <option value="subsonic">Library</option>
+        <option value="youtube">YouTube</option>
+      </select>
       <input id="q" type="search" maxlength="100" placeholder="Search title, artist or album" aria-label="Search" required>
       <button type="submit">Search</button>
     </form>
