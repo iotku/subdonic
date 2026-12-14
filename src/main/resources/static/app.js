@@ -372,22 +372,35 @@ function makeSongRow(s, opts = {}) {
   return li;
 }
 
-function makeAlbumCard(a) {
-  const card = document.createElement('button');
-  card.type = 'button'; card.className = 'album-card';
+function makeAlbumCard(a, opts = {}) {
+  const card = document.createElement('div');
+  card.className = 'album-card';
+  const openBtn = document.createElement('button');
+  openBtn.type = 'button'; openBtn.className = 'album-open';
   if (a.coverArt) {
     const img = document.createElement('img'); img.className = 'album-art'; img.alt = ''; img.loading = 'lazy';
     setArt(img, a.coverArt, 'SUBSONIC');
-    card.append(img);
+    openBtn.append(img);
   } else {
     const ph = document.createElement('div'); ph.className = 'album-art placeholder'; ph.textContent = '\u266B';
-    card.append(ph);
+    openBtn.append(ph);
   }
   const title = document.createElement('span'); title.className = 'album-title'; title.textContent = a.name || '(untitled)';
-  const sub = document.createElement('span'); sub.className = 'album-sub';
-  sub.textContent = [a.artist, a.year].filter(Boolean).join(' \u00b7 ');
-  card.append(title, sub);
-  card.onclick = () => openAlbum(a.id, a.name || 'Album');
+  openBtn.append(title);
+  openBtn.onclick = () => openAlbum(a.id, a.name || 'Album');
+
+  const sub = document.createElement('div'); sub.className = 'album-sub';
+  if (opts.linkArtist !== false && a.artistId && a.artist) {
+    const artistBtn = document.createElement('button');
+    artistBtn.type = 'button'; artistBtn.className = 'link album-artist';
+    artistBtn.textContent = a.artist;
+    artistBtn.onclick = () => openArtist(a.artistId, a.artist);
+    sub.append(artistBtn);
+    if (a.year) sub.append(' \u00b7 ' + a.year);
+  } else {
+    sub.textContent = [a.artist, a.year].filter(Boolean).join(' \u00b7 ');
+  }
+  card.append(openBtn, sub);
   return card;
 }
 
@@ -442,7 +455,7 @@ async function openArtist(artistId, label, opts) {
       return;
     }
     const grid = document.createElement('div'); grid.className = 'album-grid';
-    for (const a of artist.albums) grid.append(makeAlbumCard(a));
+    for (const a of artist.albums) grid.append(makeAlbumCard(a, { linkArtist: false }));
     body.append(grid);
   } catch (err) {
     $('detail-msg').textContent = 'Failed to load artist: ' + err.message;
@@ -465,8 +478,17 @@ async function openAlbum(albumId, label, opts) {
     const info = document.createElement('div'); info.className = 'detail-info';
     const t = document.createElement('div'); t.className = 'detail-title'; t.textContent = album.name;
     const sub = document.createElement('div'); sub.className = 'detail-sub';
-    sub.textContent = [album.artist, album.year, `${album.songs.length} track${album.songs.length === 1 ? '' : 's'}`]
-      .filter(Boolean).join(' \u00b7 ');
+    const tail = [album.year, `${album.songs.length} track${album.songs.length === 1 ? '' : 's'}`].filter(Boolean).join(' \u00b7 ');
+    if (album.artistId && album.artist) {
+      const artistBtn = document.createElement('button');
+      artistBtn.type = 'button'; artistBtn.className = 'link detail-artist';
+      artistBtn.textContent = album.artist;
+      artistBtn.onclick = () => openArtist(album.artistId, album.artist);
+      sub.append(artistBtn);
+      if (tail) sub.append(' \u00b7 ' + tail);
+    } else {
+      sub.textContent = [album.artist, tail].filter(Boolean).join(' \u00b7 ');
+    }
     info.append(t, sub);
     hdr.append(info);
     if (album.songs.length) hdr.append(makeQueueAllButton(album.songs));
