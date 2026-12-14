@@ -106,7 +106,7 @@ function render(s) {
   if (performance.now() - volumeTouched > 1500) setVolumeUi(s.volume);
   $('qcount').textContent = s.queue.length ? `(${s.queue.length})` : '';
   if (!dragging) renderQueue(s.queue, canControl);
-  for (const b of $('results').querySelectorAll('button.add-song')) {
+  for (const b of $('library').querySelectorAll('button.add-song, button.add-all')) {
     if (!b.dataset.added) b.disabled = !canControl;
   }
   tick();
@@ -175,6 +175,7 @@ function selectGuild(id) {
   guildId = id; state = null;
   for (const b of $('guilds').children) b.classList.toggle('active', b.dataset.id === id);
   $('player').hidden = false;
+  resetBrowserForGuild();
   poll();
 }
 
@@ -183,7 +184,11 @@ async function start() {
   try { me = await api('/me'); } catch { return; }
   $('username').textContent = me.name + (me.botAdmin ? ' (admin)' : '');
   if (me.botAdmin) $('adminlink').hidden = false;
-  if (me.youtube) { $('source').hidden = false; ytMaxMinutes = me.youtubeMaxMinutes; }
+  if (me.youtube) {
+    $('tab-youtube').hidden = false;
+    ytMaxMinutes = me.youtubeMaxMinutes;
+    $('ytq').placeholder = 'Search YouTube or paste a video link' + (ytMaxMinutes ? ` (up to ${ytMaxMinutes} min)` : '');
+  }
   $('user').hidden = false; $('login').hidden = true; $('app').hidden = false;
   const guilds = await api('/guilds');
   $('noguilds').hidden = guilds.length > 0;
@@ -197,46 +202,490 @@ async function start() {
   if (guilds.length) selectGuild(guilds[0].id);
 }
 
-$('searchform').onsubmit = async e => {
+// ---- Library browser & search ----
+const SEARCH_PAGE_SIZE = 30;
+const ALBUM_PAGE_SIZE = 40;
+let activeTab = 'search';
+let navStack = []; // [{label, open: fn}]
+let searchQuery = '', searchOffset = 0;
+let artistsCache = null; // List<ArtistIndex>
+let albumsOffset = 0, albumsLoaded = false;
+let foldersCache = null, folderIndexesCache = new Map();
+
+function resetBrowserForGuild() {
+  navStack = [];
+  $('pane-detail').hidden = true;
+  showTab(activeTab);
+}
+
+function showTab(tab) {
+  activeTab = tab;
+  navStack = [];
+  $('pane-detail').hidden = true;
+  for (const b of document.querySelectorAll('.tabs .tab')) {
+    const on = b.dataset.tab === tab;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  }
+  for (const name of ['search', 'artists', 'albums', 'folders', 'youtube']) {
+    $('pane-' + name).hidden = name !== tab;
+  }
+  if (tab === 'artists' && !artistsCache) loadArtists();
+  if (tab === 'albums' && !albumsLoaded) loadAlbums(true);
+  if (tab === 'folders' && !foldersCache) loadFolders();
+}
+
+for (const b of document.querySelectorAll('.tabs .tab')) {
+  b.onclick = () => showTab(b.dataset.tab);
+}
+
+function renderBreadcrumbs() {
+  const nav = $('breadcrumbs');
+  nav.replaceChildren();
+  const rootLabel = activeTab.charAt(0).toUpperCase() + activeTab.slice(1);
+  const back = document.createElement('button');
+  back.type = 'button';
+  back.textContent = '\u2190 ' + rootLabel;
+  back.onclick = () => showTab(activeTab);
+  nav.append(back);
+  navStack.forEach((crumb, i) => {
+    const sep = document.createElement('span'); sep.className = 'sep'; sep.textContent = '\u203A';
+    nav.append(sep);
+    if (i === navStack.length - 1) {
+      const cur = document.createElement('span'); cur.className = 'current'; cur.textContent = crumb.label;
+      nav.append(cur);
+    } else {
+      const btn = document.createElement('button'); btn.type = 'button'; btn.textContent = crumb.label;
+      btn.onclick = () => { navStack = navStack.slice(0, i); crumb.open(); };
+      nav.append(btn);
+    }
+  });
+}
+
+function openDetailPane(crumb) {
+  for (const name of ['search', 'artists', 'albums', 'folders', 'youtube']) {
+    $('pane-' + name).hidden = true;
+  }
+  navStack.push(crumb);
+  renderBreadcrumbs();
+  $('pane-detail').hidden = false;
+  $('detail-body').replaceChildren();
+  $('detail-msg').hidden = false;
+  $('detail-msg').textContent = 'Loading\u2026';
+}
+
+function makeSongRow(s, opts = {}) {
+  const li = document.createElement('li');
+  if (opts.trackNum != null) {
+    const num = document.createElement('span'); num.className = 'track-num'; num.textContent = opts.trackNum;
+    li.append(num);
+  } else {
+    const thumb = document.createElement('img'); thumb.className = 'thumb'; thumb.alt = ''; thumb.loading = 'lazy';
+    setArt(thumb, s.coverArt, s.source);
+    li.append(thumb);
+  }
+  const text = document.createElement('div'); text.className = 'grow';
+  text.append(s.title || '(unknown)');
+  const subParts = opts.hideAlbum
+    ? [s.artist]
+    : [s.artist, opts.yt ? null : s.album];
+  const sub = subParts.filter(Boolean).join(' \u2014 ');
+  if (sub) {
+    const small = document.createElement('small'); small.textContent = sub;
+    text.append(small);
+  }
+  li.append(text);
+  if (s.duration && s.duration > 0) {
+    const dur = document.createElement('span'); dur.className = 'track-dur'; dur.textContent = fmt(s.duration * 1000);
+    li.append(dur);
+  }
+  const add = document.createElement('button'); add.type = 'button'; add.className = 'add-song'; add.textContent = 'Add';
+  add.disabled = !canControlState(state);
+  add.onclick = async () => {
+    add.disabled = true;
+    try {
+      await guildApi('/queue', { method: 'POST', body: JSON.stringify({ songId: s.id, source: s.source }) });
+      add.dataset.added = '1';
+      add.textContent = 'Added';
+      setTimeout(poll, opts.yt ? 2500 : 800);
+    } catch (err) {
+      add.disabled = !canControlState(state);
+      showError(err);
+    }
+  };
+  li.append(add);
+  return li;
+}
+
+function makeAlbumCard(a) {
+  const card = document.createElement('button');
+  card.type = 'button'; card.className = 'album-card';
+  if (a.coverArt) {
+    const img = document.createElement('img'); img.className = 'album-art'; img.alt = ''; img.loading = 'lazy';
+    setArt(img, a.coverArt, 'SUBSONIC');
+    card.append(img);
+  } else {
+    const ph = document.createElement('div'); ph.className = 'album-art placeholder'; ph.textContent = '\u266B';
+    card.append(ph);
+  }
+  const title = document.createElement('span'); title.className = 'album-title'; title.textContent = a.name || '(untitled)';
+  const sub = document.createElement('span'); sub.className = 'album-sub';
+  sub.textContent = [a.artist, a.year].filter(Boolean).join(' \u00b7 ');
+  card.append(title, sub);
+  card.onclick = () => openAlbum(a.id, a.name || 'Album');
+  return card;
+}
+
+function makeQueueAllButton(songs) {
+  const btn = document.createElement('button');
+  btn.type = 'button'; btn.className = 'btn add-all';
+  btn.textContent = `Queue all (${songs.length})`;
+  btn.disabled = !canControlState(state) || songs.length === 0;
+  btn.onclick = async () => {
+    btn.disabled = true;
+    try {
+      const res = await guildApi('/queue/batch', {
+        method: 'POST',
+        body: JSON.stringify({ songIds: songs.map(s => s.id) })
+      });
+      btn.dataset.added = '1';
+      btn.textContent = res.skipped > 0
+        ? `Added ${res.queued} (${res.skipped} skipped)`
+        : `Added ${res.queued}`;
+      setTimeout(poll, 1200);
+    } catch (err) {
+      btn.disabled = !canControlState(state);
+      showError(err);
+    }
+  };
+  return btn;
+}
+
+async function openArtist(artistId, label) {
+  openDetailPane({ label, open: () => openArtist(artistId, label) });
+  try {
+    const artist = await guildApi('/library/artists/' + encodeURIComponent(artistId));
+    $('detail-msg').hidden = true;
+    const body = $('detail-body');
+    const hdr = document.createElement('div'); hdr.className = 'detail-header';
+    if (artist.coverArt) {
+      const img = document.createElement('img'); img.className = 'art'; img.alt = '';
+      setArt(img, artist.coverArt, 'SUBSONIC');
+      hdr.append(img);
+    }
+    const info = document.createElement('div'); info.className = 'detail-info';
+    const t = document.createElement('div'); t.className = 'detail-title'; t.textContent = artist.name;
+    const sub = document.createElement('div'); sub.className = 'detail-sub';
+    sub.textContent = `${artist.albums.length} album${artist.albums.length === 1 ? '' : 's'}`;
+    info.append(t, sub);
+    hdr.append(info);
+    body.append(hdr);
+    if (!artist.albums.length) {
+      const p = document.createElement('p'); p.className = 'meta'; p.textContent = 'No albums found.';
+      body.append(p);
+      return;
+    }
+    const grid = document.createElement('div'); grid.className = 'album-grid';
+    for (const a of artist.albums) grid.append(makeAlbumCard(a));
+    body.append(grid);
+  } catch (err) {
+    $('detail-msg').textContent = 'Failed to load artist: ' + err.message;
+  }
+}
+
+async function openAlbum(albumId, label) {
+  openDetailPane({ label, open: () => openAlbum(albumId, label) });
+  try {
+    const album = await guildApi('/library/albums/' + encodeURIComponent(albumId));
+    $('detail-msg').hidden = true;
+    const body = $('detail-body');
+    const hdr = document.createElement('div'); hdr.className = 'detail-header';
+    if (album.coverArt) {
+      const img = document.createElement('img'); img.className = 'art'; img.alt = '';
+      setArt(img, album.coverArt, 'SUBSONIC');
+      hdr.append(img);
+    }
+    const info = document.createElement('div'); info.className = 'detail-info';
+    const t = document.createElement('div'); t.className = 'detail-title'; t.textContent = album.name;
+    const sub = document.createElement('div'); sub.className = 'detail-sub';
+    sub.textContent = [album.artist, album.year, `${album.songs.length} track${album.songs.length === 1 ? '' : 's'}`]
+      .filter(Boolean).join(' \u00b7 ');
+    info.append(t, sub);
+    hdr.append(info);
+    if (album.songs.length) hdr.append(makeQueueAllButton(album.songs));
+    body.append(hdr);
+    if (!album.songs.length) {
+      const p = document.createElement('p'); p.className = 'meta'; p.textContent = 'No tracks found.';
+      body.append(p);
+      return;
+    }
+    const ul = document.createElement('ul'); ul.className = 'track-list';
+    album.songs.forEach((s, idx) => ul.append(makeSongRow(s, { trackNum: idx + 1, hideAlbum: true })));
+    body.append(ul);
+  } catch (err) {
+    $('detail-msg').textContent = 'Failed to load album: ' + err.message;
+  }
+}
+
+async function openDirectory(dirId, label) {
+  openDetailPane({ label, open: () => openDirectory(dirId, label) });
+  try {
+    const dir = await guildApi('/library/directories/' + encodeURIComponent(dirId));
+    $('detail-msg').hidden = true;
+    const body = $('detail-body');
+    const hdr = document.createElement('div'); hdr.className = 'detail-header';
+    const info = document.createElement('div'); info.className = 'detail-info';
+    const t = document.createElement('div'); t.className = 'detail-title'; t.textContent = dir.name || label;
+    const sub = document.createElement('div'); sub.className = 'detail-sub';
+    const parts = [];
+    if (dir.directories.length) parts.push(`${dir.directories.length} folder${dir.directories.length === 1 ? '' : 's'}`);
+    if (dir.songs.length) parts.push(`${dir.songs.length} track${dir.songs.length === 1 ? '' : 's'}`);
+    sub.textContent = parts.join(' \u00b7 ') || 'Empty folder';
+    info.append(t, sub);
+    hdr.append(info);
+    if (dir.songs.length) hdr.append(makeQueueAllButton(dir.songs));
+    body.append(hdr);
+
+    if (dir.directories.length) {
+      const ul = document.createElement('ul'); ul.className = 'nav-list';
+      for (const d of dir.directories) {
+        const li = document.createElement('li');
+        const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'nav-row';
+        btn.append('\uD83D\uDCC1 ' + d.name);
+        btn.onclick = () => openDirectory(d.id, d.name);
+        li.append(btn); ul.append(li);
+      }
+      body.append(ul);
+    }
+    if (dir.songs.length) {
+      const ul = document.createElement('ul'); ul.className = 'track-list';
+      for (const s of dir.songs) ul.append(makeSongRow(s));
+      body.append(ul);
+    }
+  } catch (err) {
+    $('detail-msg').textContent = 'Failed to load folder: ' + err.message;
+  }
+}
+
+// Search tab (rich paginated search)
+async function runLibrarySearch(append) {
+  const msg = $('searchmsg');
+  if (!append) {
+    searchOffset = 0;
+    msg.hidden = false; msg.textContent = 'Searching\u2026';
+    $('search-artists-wrap').hidden = true; $('search-artists').replaceChildren();
+    $('search-albums-wrap').hidden = true; $('search-albums').replaceChildren();
+    $('search-songs-wrap').hidden = true; $('results').replaceChildren();
+    $('search-more').hidden = true;
+  } else {
+    $('search-more').disabled = true;
+  }
+  try {
+    const url = `/library/search?q=${encodeURIComponent(searchQuery)}&songOffset=${searchOffset}&songCount=${SEARCH_PAGE_SIZE}`
+      + (append ? '&artistCount=0&albumCount=0' : '&artistCount=10&albumCount=10');
+    const res = await guildApi(url);
+    if (!append) {
+      const any = res.artists.length || res.albums.length || res.songs.length;
+      msg.hidden = Boolean(any);
+      msg.textContent = 'No results.';
+      if (res.artists.length) {
+        $('search-artists-wrap').hidden = false;
+        for (const a of res.artists) {
+          const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'chip';
+          btn.textContent = a.name;
+          btn.onclick = () => openArtist(a.id, a.name);
+          $('search-artists').append(btn);
+        }
+      }
+      if (res.albums.length) {
+        $('search-albums-wrap').hidden = false;
+        for (const a of res.albums) $('search-albums').append(makeAlbumCard(a));
+      }
+    }
+    if (res.songs.length) {
+      $('search-songs-wrap').hidden = false;
+      for (const s of res.songs) $('results').append(makeSongRow(s));
+      searchOffset += res.songs.length;
+    }
+    $('search-more').hidden = !res.hasMoreSongs;
+    $('search-more').disabled = false;
+  } catch (err) {
+    msg.hidden = false;
+    msg.textContent = 'Search failed: ' + err.message;
+    $('search-more').disabled = false;
+  }
+}
+
+$('searchform').onsubmit = e => {
   e.preventDefault();
-  const msg = $('searchmsg'), list = $('results');
+  searchQuery = $('q').value.trim();
+  if (searchQuery) runLibrarySearch(false);
+};
+$('search-more').onclick = () => runLibrarySearch(true);
+
+// Artists tab
+async function loadArtists() {
+  const msg = $('artists-msg');
+  msg.hidden = false; msg.textContent = 'Loading artists\u2026';
+  try {
+    artistsCache = await guildApi('/library/artists');
+    msg.hidden = artistsCache.length > 0;
+    msg.textContent = 'No artists found.';
+    renderArtists($('artist-filter').value);
+  } catch (err) {
+    msg.textContent = 'Failed to load artists: ' + err.message;
+  }
+}
+
+function renderArtists(filter) {
+  if (!artistsCache) return;
+  const q = (filter || '').trim().toLowerCase();
+  const az = $('artist-az'); az.replaceChildren();
+  const list = $('artists-list'); list.replaceChildren();
+  let shown = 0;
+  for (const idx of artistsCache) {
+    const matches = q ? idx.artists.filter(a => a.name.toLowerCase().includes(q)) : idx.artists;
+    if (!matches.length) continue;
+    shown += matches.length;
+    const anchorId = 'artist-idx-' + idx.name;
+    const jump = document.createElement('button'); jump.type = 'button'; jump.textContent = idx.name;
+    jump.onclick = () => { const el = document.getElementById(anchorId); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+    az.append(jump);
+
+    const h = document.createElement('div'); h.className = 'index-heading'; h.id = anchorId; h.textContent = idx.name;
+    list.append(h);
+    const ul = document.createElement('ul'); ul.className = 'nav-list';
+    for (const a of matches) {
+      const li = document.createElement('li');
+      const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'nav-row';
+      btn.append(a.name);
+      if (a.albumCount > 0) {
+        const sm = document.createElement('small');
+        sm.textContent = `${a.albumCount} album${a.albumCount === 1 ? '' : 's'}`;
+        btn.append(sm);
+      }
+      btn.onclick = () => openArtist(a.id, a.name);
+      li.append(btn); ul.append(li);
+    }
+    list.append(ul);
+  }
+  $('artists-msg').hidden = shown > 0;
+  if (!shown) $('artists-msg').textContent = q ? 'No matching artists.' : 'No artists found.';
+}
+$('artist-filter').oninput = e => renderArtists(e.target.value);
+
+// Albums tab
+async function loadAlbums(reset) {
+  const type = $('album-sort').value;
+  $('album-refresh').hidden = type !== 'random';
+  const msg = $('albums-msg');
+  if (reset) {
+    albumsOffset = 0;
+    $('albums-grid').replaceChildren();
+    $('albums-more').hidden = true;
+    msg.hidden = false; msg.textContent = 'Loading albums\u2026';
+  } else {
+    $('albums-more').disabled = true;
+  }
+  try {
+    const albums = await guildApi(`/library/albums?type=${encodeURIComponent(type)}&size=${ALBUM_PAGE_SIZE}&offset=${albumsOffset}`);
+    albumsLoaded = true;
+    if (reset) {
+      msg.hidden = albums.length > 0;
+      msg.textContent = 'No albums found.';
+    }
+    for (const a of albums) $('albums-grid').append(makeAlbumCard(a));
+    albumsOffset += albums.length;
+    $('albums-more').hidden = type === 'random' || albums.length < ALBUM_PAGE_SIZE;
+    $('albums-more').disabled = false;
+  } catch (err) {
+    msg.hidden = false;
+    msg.textContent = 'Failed to load albums: ' + err.message;
+    $('albums-more').disabled = false;
+  }
+}
+$('album-sort').onchange = () => loadAlbums(true);
+$('album-refresh').onclick = () => loadAlbums(true);
+$('albums-more').onclick = () => loadAlbums(false);
+
+// Folders tab
+async function loadFolders() {
+  const msg = $('folders-msg');
+  msg.hidden = false; msg.textContent = 'Loading folders\u2026';
+  try {
+    foldersCache = await guildApi('/library/folders');
+    const sel = $('folder-select'); sel.replaceChildren();
+    if (foldersCache.length > 1) {
+      const allOpt = document.createElement('option'); allOpt.value = ''; allOpt.textContent = 'All music folders';
+      sel.append(allOpt);
+      for (const f of foldersCache) {
+        const opt = document.createElement('option'); opt.value = String(f.id); opt.textContent = f.name;
+        sel.append(opt);
+      }
+      sel.hidden = false;
+    } else {
+      sel.hidden = true;
+    }
+    await loadFolderIndexes('');
+  } catch (err) {
+    msg.textContent = 'Failed to load folders: ' + err.message;
+  }
+}
+
+async function loadFolderIndexes(folderId) {
+  const msg = $('folders-msg');
+  const key = folderId || 'all';
+  if (!folderIndexesCache.has(key)) {
+    msg.hidden = false; msg.textContent = 'Loading folders\u2026';
+    try {
+      const qs = folderId ? '?folderId=' + encodeURIComponent(folderId) : '';
+      folderIndexesCache.set(key, await guildApi('/library/indexes' + qs));
+    } catch (err) {
+      msg.textContent = 'Failed to load folders: ' + err.message;
+      return;
+    }
+  }
+  renderFolderIndexes(folderIndexesCache.get(key), $('folder-filter').value);
+}
+
+function renderFolderIndexes(indexes, filter) {
+  const q = (filter || '').trim().toLowerCase();
+  const list = $('folders-list'); list.replaceChildren();
+  let shown = 0;
+  for (const idx of indexes || []) {
+    const matches = q ? idx.entries.filter(e => e.name.toLowerCase().includes(q)) : idx.entries;
+    if (!matches.length) continue;
+    shown += matches.length;
+    const h = document.createElement('div'); h.className = 'index-heading'; h.textContent = idx.name;
+    list.append(h);
+    const ul = document.createElement('ul'); ul.className = 'nav-list';
+    for (const entry of matches) {
+      const li = document.createElement('li');
+      const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'nav-row';
+      btn.append('\uD83D\uDCC1 ' + entry.name);
+      btn.onclick = () => openDirectory(entry.id, entry.name);
+      li.append(btn); ul.append(li);
+    }
+    list.append(ul);
+  }
+  $('folders-msg').hidden = shown > 0;
+  if (!shown) $('folders-msg').textContent = q ? 'No matching folders.' : 'No folders found.';
+}
+$('folder-select').onchange = e => loadFolderIndexes(e.target.value);
+$('folder-filter').oninput = e => renderFolderIndexes(folderIndexesCache.get($('folder-select').value || 'all'), e.target.value);
+
+// YouTube tab
+$('ytform').onsubmit = async e => {
+  e.preventDefault();
+  const msg = $('ytmsg'), list = $('yt-results');
   msg.hidden = false; msg.textContent = 'Searching\u2026'; list.replaceChildren();
   try {
-    const yt = $('source').value === 'youtube';
-    const songs = await guildApi((yt ? '/youtube/search?q=' : '/search?q=') + encodeURIComponent($('q').value));
+    const songs = await guildApi('/youtube/search?q=' + encodeURIComponent($('ytq').value));
     msg.hidden = songs.length > 0; msg.textContent = 'No results.';
-    for (const s of songs) {
-      const li = document.createElement('li');
-      const thumb = document.createElement('img'); thumb.className = 'thumb'; thumb.alt = ''; thumb.loading = 'lazy';
-      setArt(thumb, s.coverArt, s.source);
-      const text = document.createElement('div'); text.className = 'grow';
-      text.append(s.title || '(unknown)');
-      const small = document.createElement('small');
-      small.textContent = [s.artist, yt ? null : s.album, yt && s.duration ? fmt(s.duration * 1000) : null]
-        .filter(Boolean).join(' \u2014 ');
-      text.append(small);
-      const add = document.createElement('button'); add.className = 'add-song'; add.textContent = 'Add';
-      add.disabled = !canControlState(state);
-      add.onclick = async () => {
-        add.disabled = true;
-        try {
-          await guildApi('/queue', { method: 'POST', body: JSON.stringify({ songId: s.id, source: s.source }) });
-          add.dataset.added = '1';
-          add.textContent = 'Added'; setTimeout(poll, yt ? 2500 : 800); // YouTube takes longer to load
-        }
-        catch (err) { add.disabled = !canControlState(state); showError(err); }
-      };
-      li.append(thumb, text, add); list.append(li);
-    }
-  } catch (err) { msg.textContent = 'Search failed: ' + err.message; }
-};
-
-$('source').onchange = () => {
-  const yt = $('source').value === 'youtube';
-  $('q').placeholder = !yt ? 'Search title, artist or album'
-    : 'Search YouTube or paste a video link' + (ytMaxMinutes ? ` (up to ${ytMaxMinutes} min)` : '');
-  $('q').maxLength = yt ? 200 : 100;
-  $('results').replaceChildren(); $('searchmsg').hidden = true;
+    for (const s of songs) list.append(makeSongRow(s, { yt: true }));
+  } catch (err) {
+    msg.textContent = 'Search failed: ' + err.message;
+  }
 };
 
 $('joinvc').onclick = async () => {

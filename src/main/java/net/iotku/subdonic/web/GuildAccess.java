@@ -21,6 +21,14 @@ public interface GuildAccess {
     /** True if the bot is in the guild and the user is a bot/guild admin or has the designated bot role. */
     boolean hasGuildAccess(long userId, long guildId);
 
+    /**
+     * True if the user is a bot admin, guild admin, or holds the designated bot role (can bulk-queue full albums/folders).
+     * Non-privileged users, if granted web access in the future, are restricted to a small per-request cap.
+     */
+    default boolean isPrivileged(long userId, long guildId) {
+        return isBotAdmin(userId) || hasGuildAccess(userId, guildId);
+    }
+
     /** True if the bot has a live voice connection in the guild and the user is in that same voice channel. */
     boolean inSameVoiceChannel(long userId, long guildId);
 

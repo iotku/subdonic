@@ -2,6 +2,9 @@ package net.iotku.subdonic.subsonic;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import net.beardbot.subsonic.client.Subsonic;
+import net.beardbot.subsonic.client.api.browsing.IndexParams;
+import net.beardbot.subsonic.client.api.lists.AlbumListParams;
+import net.beardbot.subsonic.client.api.lists.AlbumListType;
 import net.beardbot.subsonic.client.api.media.CoverArtParams;
 import net.beardbot.subsonic.client.api.media.StreamParams;
 import net.beardbot.subsonic.client.api.search.SearchParams;
@@ -12,11 +15,14 @@ import net.iotku.subdonic.api.v1.filter.SubsonicFilter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.subsonic.restapi.*;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.http.HttpResponse;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 
@@ -67,18 +73,177 @@ public class SubsonicService {
         SearchParams sp = SearchParams.create();
         sp.songCount(50); // up to 10 pages of 5
         return subsonic.searching().search3(query, sp).getSongs().stream()
-                .map(child -> new Song(
-                        child.getTitle(),
-                        child.getArtist(),
-                        child.getAlbum(),
-                        child.getYear() != null ? child.getYear().toString() : null,
-                        child.getId(),
-                        child.getDuration(),
-                        child.getCoverArtId()
-                ))
+                .filter(c -> !Boolean.TRUE.equals(c.isVideo()))
+                .map(this::toSong)
                 .filter(SubsonicFilter.taglessSong)
-                .peek(this::rememberArt)
                 .toList();
+    }
+
+    /**
+     * Full ID3 search returning matching artists, albums, and a paginated slice of songs.
+     */
+    public LibraryDtos.SearchResults search3Full(String query, int songCount, int songOffset,
+                                                 int artistCount, int albumCount) {
+        String cleaned = query.replace(" - ", " ");
+        SearchParams sp = SearchParams.create()
+                .songCount(songCount + 1) // request one extra to detect whether more songs exist
+                .songOffset(songOffset)
+                .artistCount(artistCount)
+                .albumCount(albumCount);
+        SearchResult3 res = subsonic.searching().search3(cleaned, sp);
+
+        List<LibraryDtos.ArtistSummary> artists = res.getArtists().stream()
+                .map(this::toArtistSummary)
+                .toList();
+        List<LibraryDtos.AlbumSummary> albums = res.getAlbums().stream()
+                .map(this::toAlbumSummary)
+                .toList();
+
+        List<Child> rawSongs = res.getSongs();
+        boolean hasMore = rawSongs.size() > songCount;
+        List<Song> songs = rawSongs.stream()
+                .limit(songCount)
+                .filter(c -> !Boolean.TRUE.equals(c.isVideo()))
+                .map(this::toSong)
+                .filter(SubsonicFilter.taglessSong)
+                .toList();
+
+        return new LibraryDtos.SearchResults(artists, albums, songs, songOffset, songCount, hasMore);
+    }
+
+    /** A-Z index of all artists in the library (ID3). */
+    public List<LibraryDtos.ArtistIndex> getArtists() {
+        return subsonic.browsing().getArtists().stream()
+                .map(idx -> new LibraryDtos.ArtistIndex(
+                        idx.getName(),
+                        idx.getArtists().stream().map(this::toArtistSummary).toList()))
+                .filter(idx -> !idx.artists().isEmpty())
+                .toList();
+    }
+
+    /** Artist metadata and their albums, sorted newest first then alphabetically. */
+    public LibraryDtos.ArtistDetail getArtist(String artistId) {
+        ArtistWithAlbumsID3 artist = subsonic.browsing().getArtist(artistId);
+        if (artist == null) return null;
+        rememberArtId(artist.getCoverArtId());
+        List<LibraryDtos.AlbumSummary> albums = artist.getAlbums().stream()
+                .sorted(Comparator.comparing(AlbumID3::getYear, Comparator.nullsLast(Comparator.reverseOrder()))
+                        .thenComparing(AlbumID3::getName, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER)))
+                .map(this::toAlbumSummary)
+                .toList();
+        return new LibraryDtos.ArtistDetail(artist.getId(), artist.getName(), artist.getCoverArtId(), albums);
+    }
+
+    /** Album metadata and its tracks, sorted by disc number then track number. */
+    public LibraryDtos.AlbumDetail getAlbum(String albumId) {
+        AlbumWithSongsID3 album = subsonic.browsing().getAlbum(albumId);
+        if (album == null) return null;
+        rememberArtId(album.getCoverArtId());
+        List<Song> songs = album.getSongs().stream()
+                .filter(c -> !Boolean.TRUE.equals(c.isVideo()))
+                .sorted(Comparator.comparing((Child c) -> c.getDiscNumber() == null ? 0 : c.getDiscNumber())
+                        .thenComparing(c -> c.getTrack() == null ? Integer.MAX_VALUE : c.getTrack()))
+                .map(this::toSong)
+                .toList();
+        return new LibraryDtos.AlbumDetail(
+                album.getId(),
+                album.getName(),
+                album.getArtist(),
+                album.getArtistId(),
+                album.getYear(),
+                album.getCoverArtId(),
+                songs
+        );
+    }
+
+    /** Paginated album list (alphabetical, newest, recent, frequent, random, starred). */
+    public List<LibraryDtos.AlbumSummary> getAlbumList(AlbumListType type, int size, int offset) {
+        AlbumListParams params = AlbumListParams.create()
+                .type(type)
+                .size(size)
+                .offset(offset);
+        AlbumList2 list = subsonic.lists().getAlbumList2(params);
+        if (list == null) return List.of();
+        return list.getAlbums().stream().map(this::toAlbumSummary).toList();
+    }
+
+    /** Configured top-level music folders on the Subsonic server. */
+    public List<LibraryDtos.MusicFolderInfo> getMusicFolders() {
+        return subsonic.browsing().getMusicFolders().stream()
+                .map(f -> new LibraryDtos.MusicFolderInfo(f.getId(), f.getName()))
+                .toList();
+    }
+
+    /** Folder-based top-level directory index (optionally scoped to a music folder). */
+    public List<LibraryDtos.FolderIndex> getIndexes(Integer musicFolderId) {
+        List<Index> indexes = musicFolderId == null
+                ? subsonic.browsing().getIndexes()
+                : subsonic.browsing().getIndexes(IndexParams.create().musicFolderId(String.valueOf(musicFolderId)));
+        return indexes.stream()
+                .map(idx -> new LibraryDtos.FolderIndex(
+                        idx.getName(),
+                        idx.getArtists().stream()
+                                .map(a -> new LibraryDtos.DirectoryEntry(a.getId(), a.getName(), true, null))
+                                .toList()))
+                .filter(idx -> !idx.entries().isEmpty())
+                .toList();
+    }
+
+    /** Contents (subdirectories and audio tracks) of a music directory. */
+    public LibraryDtos.DirectoryDetail getMusicDirectory(String dirId) {
+        Directory dir = subsonic.browsing().getMusicDirectory(dirId);
+        if (dir == null) return null;
+        List<LibraryDtos.DirectoryEntry> subdirs = new ArrayList<>();
+        List<Child> rawTracks = new ArrayList<>();
+        for (Child c : dir.getchildren()) {
+            if (c.isDir()) {
+                rememberArtId(c.getCoverArtId());
+                subdirs.add(new LibraryDtos.DirectoryEntry(c.getId(), c.getTitle(), true, c.getCoverArtId()));
+            } else if (!Boolean.TRUE.equals(c.isVideo())) {
+                rawTracks.add(c);
+            }
+        }
+        subdirs.sort(Comparator.comparing(LibraryDtos.DirectoryEntry::name, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER)));
+        List<Song> songs = rawTracks.stream()
+                .sorted(Comparator.comparing((Child c) -> c.getDiscNumber() == null ? 0 : c.getDiscNumber())
+                        .thenComparing(c -> c.getTrack() == null ? Integer.MAX_VALUE : c.getTrack())
+                        .thenComparing(Child::getTitle, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER)))
+                .map(this::toSong)
+                .toList();
+        return new LibraryDtos.DirectoryDetail(dir.getId(), dir.getParentId(), dir.getName(), subdirs, songs);
+    }
+
+    private Song toSong(Child child) {
+        Song song = new Song(
+                child.getTitle(),
+                child.getArtist(),
+                child.getAlbum(),
+                child.getYear() != null ? child.getYear().toString() : null,
+                child.getId(),
+                child.getDuration(),
+                child.getCoverArtId()
+        );
+        rememberArt(song);
+        return song;
+    }
+
+    private LibraryDtos.ArtistSummary toArtistSummary(ArtistID3 a) {
+        rememberArtId(a.getCoverArtId());
+        return new LibraryDtos.ArtistSummary(a.getId(), a.getName(), a.getAlbumCount(), a.getCoverArtId());
+    }
+
+    private LibraryDtos.AlbumSummary toAlbumSummary(AlbumID3 a) {
+        rememberArtId(a.getCoverArtId());
+        return new LibraryDtos.AlbumSummary(
+                a.getId(),
+                a.getName(),
+                a.getArtist(),
+                a.getArtistId(),
+                a.getYear(),
+                a.getSongCount(),
+                a.getDuration(),
+                a.getCoverArtId()
+        );
     }
 
     /**
@@ -126,7 +291,11 @@ public class SubsonicService {
             });
 
     private void rememberArt(Song song) {
-        if (song.coverArt() != null && !song.coverArt().isBlank()) knownArt.put(song.coverArt(), Boolean.TRUE);
+        if (song != null) rememberArtId(song.coverArt());
+    }
+
+    private void rememberArtId(String coverArtId) {
+        if (coverArtId != null && !coverArtId.isBlank()) knownArt.put(coverArtId, Boolean.TRUE);
     }
 
     /**

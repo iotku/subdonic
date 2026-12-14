@@ -6,7 +6,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class AbuseControls {
     public enum Verdict { OK, BANNED, RATE_LIMITED }
-    public enum Category { ACTION, SEARCH, CHAT, VOLUME }
+    public enum Category { ACTION, SEARCH, BROWSE, CHAT, VOLUME }
 
     private static volatile AbuseControls instance;
 
@@ -37,7 +37,7 @@ public class AbuseControls {
         if (botAdmin) return Verdict.OK;
         if (bans.isUserBanned(userId) || (guildId != null && bans.isGuildBanned(guildId))) return Verdict.BANNED;
         int limit = switch (category) {
-            case ACTION -> props.actionsPerMinute();
+            case ACTION, BROWSE -> props.actionsPerMinute();
             case SEARCH -> props.searchesPerMinute();
             case CHAT -> props.chatCommandsPerMinute();
             case VOLUME -> props.actionsPerMinute() * 10; // a dragged slider sends many updates

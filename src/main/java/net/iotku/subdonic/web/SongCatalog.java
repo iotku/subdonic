@@ -14,7 +14,7 @@ import java.util.Optional;
  */
 @Component
 public class SongCatalog {
-    private static final int MAX = 2000;
+    private static final int MAX = 5000;
     private final Map<String, Song> recent = new LinkedHashMap<>(256, 0.75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<String, Song> eldest) { return size() > MAX; }
     };

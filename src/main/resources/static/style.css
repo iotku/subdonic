@@ -52,3 +52,45 @@ select { font:inherit; padding:.3rem; border-radius:6px; border:1px solid var(--
 .art { width:96px; height:96px; object-fit:cover; border-radius:8px; background:var(--bg); flex:none; }
 .thumb { width:32px; height:32px; object-fit:cover; border-radius:4px; background:var(--bg); flex:none; }
 .badge { display:inline-block; font-size:.7rem; font-weight:600; padding:0 .35rem; border-radius:4px; background:#c4302b; color:#fff; vertical-align:middle; }
+
+.tabs { display:flex; gap:.35rem; flex-wrap:wrap; border-bottom:1px solid var(--line); padding-bottom:.5rem; margin-bottom:.75rem; }
+.tab { padding:.35rem .75rem; font-size:.9rem; border-radius:8px; }
+.tab.active { background:var(--accent); color:#fff; border-color:var(--accent); }
+.tab-pane[hidden] { display:none; }
+.toolbar { display:flex; gap:.5rem; align-items:center; margin-bottom:.6rem; flex-wrap:wrap; }
+.toolbar input[type=search] { flex:1; min-width:160px; font:inherit; padding:.4rem .6rem; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--fg); }
+.subhead { font-size:.85rem; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:.9rem 0 .4rem; }
+.track-list { list-style:none; margin:.4rem 0 0; padding:0; }
+.track-list li { display:flex; align-items:center; gap:.6rem; padding:.35rem 0; border-bottom:1px solid var(--line); }
+.track-list .grow { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.track-list small { display:block; color:var(--muted); }
+.track-num { min-width:2.2ch; text-align:right; color:var(--muted); font-variant-numeric:tabular-nums; font-size:.85rem; }
+.track-dur { color:var(--muted); font-variant-numeric:tabular-nums; font-size:.85rem; }
+.chip-list { display:flex; flex-wrap:wrap; gap:.4rem; }
+.chip { font-size:.9rem; padding:.3rem .65rem; border-radius:999px; }
+.album-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(132px,1fr)); gap:.7rem; margin-top:.4rem; }
+.album-grid.compact { grid-template-columns:repeat(auto-fill,minmax(120px,1fr)); }
+.album-card { display:flex; flex-direction:column; text-align:left; padding:.45rem; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--fg); cursor:pointer; }
+.album-card:hover { border-color:var(--accent); }
+.album-art { width:100%; aspect-ratio:1; object-fit:cover; border-radius:6px; background:var(--card); margin-bottom:.35rem; }
+.album-art.placeholder { display:flex; align-items:center; justify-content:center; color:var(--muted); font-size:1.5rem; }
+.album-title { font-weight:600; font-size:.88rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.album-sub { color:var(--muted); font-size:.78rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.az-bar { display:flex; flex-wrap:wrap; gap:.2rem; margin-bottom:.5rem; }
+.az-bar button { padding:.15rem .4rem; font-size:.78rem; min-width:1.6rem; border-radius:6px; }
+.index-heading { font-size:.8rem; font-weight:700; color:var(--muted); margin:.75rem 0 .25rem; padding-bottom:.15rem; border-bottom:1px solid var(--line); }
+.nav-list { list-style:none; margin:0; padding:0; }
+.nav-list li { border-bottom:1px solid var(--line); }
+.nav-row { width:100%; display:flex; align-items:center; justify-content:space-between; gap:.5rem; text-align:left; border:0; border-radius:0; background:none; padding:.4rem .25rem; }
+.nav-row:hover { color:var(--accent); }
+.nav-row small { color:var(--muted); font-size:.82rem; flex:none; }
+.breadcrumbs { display:flex; align-items:center; flex-wrap:wrap; gap:.3rem; margin-bottom:.75rem; font-size:.9rem; }
+.breadcrumbs button { padding:.2rem .5rem; font-size:.85rem; }
+.breadcrumbs .sep { color:var(--muted); }
+.breadcrumbs .current { font-weight:600; }
+.detail-header { display:flex; gap:.9rem; align-items:center; margin-bottom:.85rem; flex-wrap:wrap; }
+.detail-header .art { width:84px; height:84px; }
+.detail-info { flex:1; min-width:160px; }
+.detail-title { font-size:1.1rem; font-weight:600; }
+.detail-sub { color:var(--muted); font-size:.9rem; }
+.pager { margin-top:.75rem; text-align:center; }
