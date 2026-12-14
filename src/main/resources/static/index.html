@@ -22,7 +22,10 @@
   <p id="noguilds" hidden>No servers available. You need the bot role (or administrator) in a server the bot is in.</p>
 
   <section id="player" hidden>
-    <div id="status" class="status" hidden></div>
+    <div id="status" class="status" role="status" aria-live="polite" hidden>
+      <span id="statustext"></span>
+      <button id="joinvc" class="btn" type="button" hidden>Join my voice channel</button>
+    </div>
     <div class="now">
       <img id="art" class="art" alt="" hidden>
       <div class="nowtext">
@@ -51,13 +54,90 @@
     <ol id="queue"></ol>
     <p id="qempty" class="meta">The queue is empty. Drag items to reorder.</p>
 
-    <h2>Add songs</h2>
-    <form id="searchform" class="searchform">
-      <input id="q" type="search" maxlength="100" placeholder="Search title, artist or album" aria-label="Search" required>
-      <button type="submit">Search</button>
-    </form>
-    <p id="searchmsg" class="meta" hidden></p>
-    <ul id="results"></ul>
+    <h2>Library</h2>
+    <div id="library">
+      <div class="tabs" role="tablist" aria-label="Library browser">
+        <button type="button" class="tab active" role="tab" aria-selected="true" data-tab="search">Search</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="artists">Artists</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="albums">Albums</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="folders">Folders</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="youtube" id="tab-youtube" hidden>YouTube</button>
+      </div>
+
+      <div id="pane-search" class="tab-pane" role="tabpanel">
+        <form id="searchform" class="searchform">
+          <input id="q" type="search" maxlength="100" placeholder="Search title, artist or album" aria-label="Search library" required>
+          <button type="submit">Search</button>
+        </form>
+        <p id="searchmsg" class="meta" hidden></p>
+        <div id="search-artists-wrap" hidden>
+          <h3 class="subhead">Artists</h3>
+          <div id="search-artists" class="chip-list"></div>
+        </div>
+        <div id="search-albums-wrap" hidden>
+          <h3 class="subhead">Albums</h3>
+          <div id="search-albums" class="album-grid compact"></div>
+          <div class="pager"><button type="button" id="search-albums-more" hidden>Load more albums</button></div>
+        </div>
+        <div id="search-songs-wrap" hidden>
+          <h3 class="subhead">Songs</h3>
+          <ul id="results" class="track-list"></ul>
+          <div class="pager"><button type="button" id="search-more" hidden>Load more songs</button></div>
+        </div>
+      </div>
+
+      <div id="pane-artists" class="tab-pane" role="tabpanel" hidden>
+        <div class="toolbar">
+          <input id="artist-filter" type="search" placeholder="Filter artists…" aria-label="Filter artists">
+        </div>
+        <div id="artist-az" class="az-bar" aria-label="Jump to letter"></div>
+        <p id="artists-msg" class="meta" hidden></p>
+        <div id="artists-list"></div>
+      </div>
+
+      <div id="pane-albums" class="tab-pane" role="tabpanel" hidden>
+        <div class="toolbar">
+          <input id="album-search" type="search" maxlength="100" placeholder="Search albums…" aria-label="Search albums">
+          <select id="album-sort" aria-label="Sort albums">
+            <option value="alphabeticalByName">Alphabetical</option>
+            <option value="alphabeticalByArtist">By Artist</option>
+            <option value="newest">Newest</option>
+            <option value="recent">Recently Played</option>
+            <option value="frequent">Most Played</option>
+            <option value="random">Random</option>
+            <option value="starred">Starred</option>
+          </select>
+          <button type="button" id="album-refresh" hidden>Shuffle</button>
+        </div>
+        <p id="albums-msg" class="meta" hidden></p>
+        <div id="albums-grid" class="album-grid"></div>
+        <div class="pager"><button type="button" id="albums-more" hidden>Load more</button></div>
+      </div>
+
+      <div id="pane-folders" class="tab-pane" role="tabpanel" hidden>
+        <div class="toolbar">
+          <select id="folder-select" aria-label="Music folder" hidden></select>
+          <input id="folder-filter" type="search" placeholder="Filter folders…" aria-label="Filter folders">
+        </div>
+        <p id="folders-msg" class="meta" hidden></p>
+        <div id="folders-list"></div>
+      </div>
+
+      <div id="pane-youtube" class="tab-pane" role="tabpanel" hidden>
+        <form id="ytform" class="searchform">
+          <input id="ytq" type="search" maxlength="200" placeholder="Search YouTube or paste a video link" aria-label="Search YouTube" required>
+          <button type="submit">Search</button>
+        </form>
+        <p id="ytmsg" class="meta" hidden></p>
+        <ul id="yt-results" class="track-list"></ul>
+      </div>
+
+      <div id="pane-detail" class="tab-pane" hidden>
+        <nav id="breadcrumbs" class="breadcrumbs" aria-label="Breadcrumb"></nav>
+        <p id="detail-msg" class="meta" hidden></p>
+        <div id="detail-body"></div>
+      </div>
+    </div>
   </section>
 </main>
 <script src="/app.js"></script>

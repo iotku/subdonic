@@ -43,6 +43,9 @@ repositories {
 	} // For com.github.walkyst.JAADec-fork:jaadec-ext-aac & ibxm-fork:com.github.walkyst:ibxm-fork
 
 	maven {
+		url = uri("https://maven.lavalink.dev/releases")
+	} // dev.lavalink.youtube (YouTube source, web panel only)
+	maven {
 		url = uri("https://maven.lavalink.dev/snapshots")
 	}
 }
@@ -71,7 +74,8 @@ dependencies {
 	}
 	implementation 'org.jsoup:jsoup:1.24.1'
 	implementation 'org.json:json:20260719'
-	implementation 'org.mozilla:rhino-engine:1.7.14.1' // pulls org.mozilla:rhino:1.7.14.1
+	implementation 'org.mozilla:rhino-engine:1.7.15' // pulls org.mozilla:rhino:1.7.15 (matches dev.lavalink.youtube:common)
+	implementation 'dev.lavalink.youtube:common:1.18.2'
 	implementation 'net.beardbot:subsonic-client:0.6.0'
 	implementation("io.netty:netty-buffer:4.2.21.Final")
 	implementation("moe.kyokobot.libdave:impl-jni:0.2.0")

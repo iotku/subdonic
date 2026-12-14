@@ -7,6 +7,7 @@ import discord4j.common.util.Snowflake;
 import net.iotku.subdonic.api.v1.dto.Song;
 import net.iotku.subdonic.bot.AudioTrackScheduler;
 import net.iotku.subdonic.bot.GuildAudioManager;
+import net.iotku.subdonic.youtube.YoutubeService;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
@@ -16,10 +17,19 @@ import java.util.Objects;
 /** Player operations behind the web API. Authorization is the caller's job. */
 @Service
 public class PlayerService {
-    public record TrackView(String uid, String id, String title, String artist, String album, long durationMs, String coverArt) {}
+    private final YoutubeService youtube;
+
+    public PlayerService(YoutubeService youtube) {
+        this.youtube = youtube;
+    }
+
+    public record TrackView(String uid, String id, String title, String artist, String album, long durationMs, String coverArt,
+                            Song.Source source) {}
 
     public record PlayerState(boolean connected, boolean paused, TrackView nowPlaying, long positionMs,
-                              boolean seekable, int volume, int defaultVolume, boolean hasPrevious, List<TrackView> queue) {}
+                              boolean seekable, int volume, int defaultVolume, boolean hasPrevious,
+                              List<TrackView> queue, boolean inSameVoiceChannel, boolean userInVoiceChannel,
+                              String userVoiceChannelName, String botVoiceChannelName) {}
 
     /**
      * Track length in ms, or -1 if unknown. Lavaplayer only knows the length when the HTTP stream reports it
@@ -35,11 +45,16 @@ public class PlayerService {
     private static TrackView view(AudioTrack t, AudioTrackScheduler sched) {
         String uid = sched.idOf(t);
         Object data = t.getUserData();
-        if (data instanceof Song s) return new TrackView(uid, s.id(), s.title(), s.artist(), s.album(), durationOf(t), s.coverArt());
-        return new TrackView(uid, null, t.getInfo().title, t.getInfo().author, null, durationOf(t), null);
+        if (data instanceof Song s) return new TrackView(uid, s.id(), s.title(), s.artist(), s.album(), durationOf(t), s.coverArt(), s.source());
+        return new TrackView(uid, null, t.getInfo().title, t.getInfo().author, null, durationOf(t), null, null);
     }
 
     public PlayerState state(GuildAudioManager m) {
+        return state(m, GuildAccess.VoiceStatus.NONE);
+    }
+
+    public PlayerState state(GuildAudioManager m, GuildAccess.VoiceStatus voice) {
+        GuildAccess.VoiceStatus vs = voice == null ? GuildAccess.VoiceStatus.NONE : voice;
         AudioPlayer player = m.getPlayer();
         AudioTrack current = player.getPlayingTrack();
         boolean connected = m.getConnection()
@@ -55,7 +70,11 @@ public class PlayerService {
                 player.getVolume(),
                 GuildAudioManager.DEFAULT_VOLUME,
                 sched.hasPrevious(),
-                sched.snapshot().stream().map(t -> view(t, sched)).toList());
+                sched.snapshot().stream().map(t -> view(t, sched)).toList(),
+                vs.inSameChannel(),
+                vs.userInVoice(),
+                vs.userChannelName(),
+                vs.botChannelName());
     }
 
     public void pause(GuildAudioManager m) { m.getPlayer().setPaused(true); }
@@ -93,7 +112,8 @@ public class PlayerService {
 
     /** Load a (previously searched) song and queue it; loading is asynchronous. */
     public void enqueue(Song song, Snowflake guildId) {
-        AudioTrackScheduler.loadTrack(song, guildId);
+        if (song.isYoutube()) youtube.enqueue(song, guildId);
+        else AudioTrackScheduler.loadTrack(song, guildId);
     }
 
     public void volume(GuildAudioManager m, int volume) {
