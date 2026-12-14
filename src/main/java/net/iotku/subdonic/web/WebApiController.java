@@ -1,15 +1,17 @@
 package net.iotku.subdonic.web;
 
 import discord4j.common.util.Snowflake;
+import net.beardbot.subsonic.client.api.lists.AlbumListType;
 import net.iotku.subdonic.ApiClient.Search;
 import net.iotku.subdonic.admin.AbuseControls;
 import net.iotku.subdonic.admin.UsageLog;
 import net.iotku.subdonic.api.v1.dto.Song;
 import net.iotku.subdonic.bot.GuildAudioManager;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import net.iotku.subdonic.subsonic.LibraryDtos;
 import net.iotku.subdonic.subsonic.SubsonicService;
 import net.iotku.subdonic.youtube.YoutubeService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -20,7 +22,9 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 
 @RestController
 @RequestMapping("/web/api")
@@ -35,10 +39,15 @@ public class WebApiController {
     public record MoveRequest(int index) {}
     /** @param source "subsonic" (default) or "youtube" */
     public record AddRequest(String songId, String source) {}
+    public record BatchAddRequest(List<String> songIds) {}
+    public record BatchAddResponse(PlayerService.PlayerState state, int queued, int skipped, int limit) {}
 
     private static final int MAX_QUERY = 100;
     private static final int MAX_YOUTUBE_QUERY = 200; // links are longer than search terms
     private static final int MAX_RESULTS = 30;
+    private static final int MAX_PAGE_SIZE = 100;
+    static final int UNPRIVILEGED_BULK_QUEUE_LIMIT = 5;
+    private static final Pattern SUBSONIC_ID = Pattern.compile("[A-Za-z0-9._:=+-]{1,128}");
 
     private final GuildAccess access;
     private final PlayerService players;
@@ -105,7 +114,9 @@ public class WebApiController {
             UsageLog.log("web", uid, nameOf(user), guildId, "denied", action + " (not in voice)");
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You must be in the same voice channel as the bot");
         }
-        if (cat == AbuseControls.Category.VOLUME) return GuildAudioManager.of(Snowflake.of(guildId)); // slider drags: don't spam the log
+        if (cat == AbuseControls.Category.VOLUME || cat == AbuseControls.Category.BROWSE) {
+            return GuildAudioManager.of(Snowflake.of(guildId)); // high-frequency reads/slider drags: don't spam the log
+        }
         log.info("web: user={} guild={} action={}", user.getName(), guildId, action);
         UsageLog.log("web", uid, nameOf(user), guildId, action, detail);
         return GuildAudioManager.of(Snowflake.of(guildId));
@@ -244,6 +255,153 @@ public class WebApiController {
         return results;
     }
 
+    /** Rich ID3 search returning matching artists, paginated albums, and paginated songs. */
+    @GetMapping("/guilds/{guildId}/library/search")
+    public LibraryDtos.SearchResults librarySearch(
+            @AuthenticationPrincipal OAuth2User user,
+            @PathVariable long guildId,
+            @RequestParam String q,
+            @RequestParam(defaultValue = "0") int songOffset,
+            @RequestParam(defaultValue = "30") int songCount,
+            @RequestParam(defaultValue = "10") int artistCount,
+            @RequestParam(defaultValue = "10") int albumCount,
+            @RequestParam(defaultValue = "0") int albumOffset) {
+        String query = q.trim();
+        if (query.isEmpty() || query.length() > MAX_QUERY) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid query");
+        }
+        int safeSongOffset = Math.max(0, songOffset);
+        int safeSongCount = Math.max(0, Math.min(songCount, MAX_PAGE_SIZE));
+        int safeArtistCount = Math.max(0, Math.min(artistCount, 30));
+        int safeAlbumCount = Math.max(0, Math.min(albumCount, MAX_PAGE_SIZE));
+        int safeAlbumOffset = Math.max(0, albumOffset);
+        boolean firstPage = safeSongOffset == 0 && safeAlbumOffset == 0;
+        authorizeGuild(user, guildId, "search", query,
+                firstPage ? AbuseControls.Category.SEARCH : AbuseControls.Category.BROWSE);
+        try {
+            LibraryDtos.SearchResults results = subsonic.search3Full(
+                    query, safeSongCount, safeSongOffset, safeArtistCount, safeAlbumCount, safeAlbumOffset);
+            catalog.remember(results.songs());
+            return results;
+        } catch (RuntimeException e) {
+            log.warn("Subsonic library search failed: {}", e.getMessage());
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Library search failed");
+        }
+    }
+
+    /** A-Z index of all artists in the Subsonic library. */
+    @GetMapping("/guilds/{guildId}/library/artists")
+    public List<LibraryDtos.ArtistIndex> libraryArtists(@AuthenticationPrincipal OAuth2User user, @PathVariable long guildId) {
+        authorizeGuild(user, guildId, "browse-artists", null, AbuseControls.Category.BROWSE);
+        try {
+            return subsonic.getArtists();
+        } catch (RuntimeException e) {
+            log.warn("Subsonic getArtists failed: {}", e.getMessage());
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Could not load artists");
+        }
+    }
+
+    /** Artist detail with their albums. */
+    @GetMapping("/guilds/{guildId}/library/artists/{artistId}")
+    public LibraryDtos.ArtistDetail libraryArtist(@AuthenticationPrincipal OAuth2User user, @PathVariable long guildId,
+                                                  @PathVariable String artistId) {
+        validateSubsonicId(artistId);
+        authorizeGuild(user, guildId, "browse-artist", artistId, AbuseControls.Category.BROWSE);
+        try {
+            LibraryDtos.ArtistDetail detail = subsonic.getArtist(artistId);
+            if (detail == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Artist not found");
+            return detail;
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            log.warn("Subsonic getArtist failed: {}", e.getMessage());
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Could not load artist");
+        }
+    }
+
+    /** Paginated album list sorted/filtered by type. */
+    @GetMapping("/guilds/{guildId}/library/albums")
+    public List<LibraryDtos.AlbumSummary> libraryAlbums(
+            @AuthenticationPrincipal OAuth2User user,
+            @PathVariable long guildId,
+            @RequestParam(defaultValue = "alphabeticalByName") String type,
+            @RequestParam(defaultValue = "40") int size,
+            @RequestParam(defaultValue = "0") int offset) {
+        AlbumListType listType = parseAlbumListType(type);
+        int safeSize = Math.max(1, Math.min(size, MAX_PAGE_SIZE));
+        int safeOffset = Math.max(0, offset);
+        authorizeGuild(user, guildId, "browse-albums", type, AbuseControls.Category.BROWSE);
+        try {
+            return subsonic.getAlbumList(listType, safeSize, safeOffset);
+        } catch (RuntimeException e) {
+            log.warn("Subsonic getAlbumList failed: {}", e.getMessage());
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Could not load albums");
+        }
+    }
+
+    /** Album detail with tracks (remembers tracks in SongCatalog so they can be queued). */
+    @GetMapping("/guilds/{guildId}/library/albums/{albumId}")
+    public LibraryDtos.AlbumDetail libraryAlbum(@AuthenticationPrincipal OAuth2User user, @PathVariable long guildId,
+                                                @PathVariable String albumId) {
+        validateSubsonicId(albumId);
+        authorizeGuild(user, guildId, "browse-album", albumId, AbuseControls.Category.BROWSE);
+        try {
+            LibraryDtos.AlbumDetail detail = subsonic.getAlbum(albumId);
+            if (detail == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Album not found");
+            catalog.remember(detail.songs());
+            return detail;
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            log.warn("Subsonic getAlbum failed: {}", e.getMessage());
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Could not load album");
+        }
+    }
+
+    /** Configured top-level music folders. */
+    @GetMapping("/guilds/{guildId}/library/folders")
+    public List<LibraryDtos.MusicFolderInfo> libraryFolders(@AuthenticationPrincipal OAuth2User user, @PathVariable long guildId) {
+        authorizeGuild(user, guildId, "browse-folders", null, AbuseControls.Category.BROWSE);
+        try {
+            return subsonic.getMusicFolders();
+        } catch (RuntimeException e) {
+            log.warn("Subsonic getMusicFolders failed: {}", e.getMessage());
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Could not load music folders");
+        }
+    }
+
+    /** Folder-based top-level directory index. */
+    @GetMapping("/guilds/{guildId}/library/indexes")
+    public List<LibraryDtos.FolderIndex> libraryIndexes(@AuthenticationPrincipal OAuth2User user, @PathVariable long guildId,
+                                                        @RequestParam(required = false) Integer folderId) {
+        authorizeGuild(user, guildId, "browse-indexes", null, AbuseControls.Category.BROWSE);
+        try {
+            return subsonic.getIndexes(folderId);
+        } catch (RuntimeException e) {
+            log.warn("Subsonic getIndexes failed: {}", e.getMessage());
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Could not load folder index");
+        }
+    }
+
+    /** Subdirectories and audio tracks inside a music directory (remembers tracks in SongCatalog). */
+    @GetMapping("/guilds/{guildId}/library/directories/{dirId}")
+    public LibraryDtos.DirectoryDetail libraryDirectory(@AuthenticationPrincipal OAuth2User user, @PathVariable long guildId,
+                                                        @PathVariable String dirId) {
+        validateSubsonicId(dirId);
+        authorizeGuild(user, guildId, "browse-dir", dirId, AbuseControls.Category.BROWSE);
+        try {
+            LibraryDtos.DirectoryDetail detail = subsonic.getMusicDirectory(dirId);
+            if (detail == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Directory not found");
+            catalog.remember(detail.songs());
+            return detail;
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            log.warn("Subsonic getMusicDirectory failed: {}", e.getMessage());
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Could not load directory");
+        }
+    }
+
     /** Search YouTube, or resolve a single pasted video link. Only available when YouTube is enabled. */
     @GetMapping("/guilds/{guildId}/youtube/search")
     public List<Song> searchYoutube(@AuthenticationPrincipal OAuth2User user, @PathVariable long guildId, @RequestParam String q) {
@@ -276,6 +434,59 @@ public class WebApiController {
         if (!state.connected()) throw new ResponseStatusException(HttpStatus.CONFLICT, "The bot is not in a voice channel");
         players.enqueue(song, Snowflake.of(guildId));
         return state;
+    }
+
+    /** Queue multiple Subsonic songs returned by a recent browse/search, in order, respecting queue and role limits. */
+    @PostMapping("/guilds/{guildId}/queue/batch")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public BatchAddResponse addBatch(@AuthenticationPrincipal OAuth2User user, @PathVariable long guildId,
+                                     @RequestBody BatchAddRequest req) {
+        if (req == null || req.songIds() == null || req.songIds().isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "No songs specified");
+        }
+        GuildAudioManager m = authorizeControl(user, guildId, "queue-batch",
+                req.songIds().size() + " tracks", AbuseControls.Category.ACTION);
+        List<Song> resolved = new ArrayList<>();
+        for (String id : req.songIds()) {
+            if (id == null) continue;
+            catalog.find(Song.Source.SUBSONIC, id).ifPresent(resolved::add);
+        }
+        if (resolved.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Unknown songs, browse again");
+        }
+        PlayerService.PlayerState state = playerState(user, guildId, m);
+        if (!state.connected()) throw new ResponseStatusException(HttpStatus.CONFLICT, "The bot is not in a voice channel");
+        int remaining = abuse.maxQueue() - state.queue().size();
+        if (remaining <= 0) throw new ResponseStatusException(HttpStatus.CONFLICT, "The queue is full");
+
+        int userCap = access.isPrivileged(userId(user), guildId) ? abuse.maxQueue() : UNPRIVILEGED_BULK_QUEUE_LIMIT;
+        int allowed = Math.min(remaining, userCap);
+        int toQueue = Math.min(resolved.size(), allowed);
+        Snowflake gId = Snowflake.of(guildId);
+        for (int i = 0; i < toQueue; i++) {
+            players.enqueue(resolved.get(i), gId);
+        }
+        return new BatchAddResponse(state, toQueue, resolved.size() - toQueue, allowed);
+    }
+
+    private static void validateSubsonicId(String id) {
+        if (id == null || id.contains("..") || !SUBSONIC_ID.matcher(id).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid id");
+        }
+    }
+
+    private static AlbumListType parseAlbumListType(String type) {
+        if (type == null) return AlbumListType.ALPHABETICAL_BY_NAME;
+        return switch (type) {
+            case "alphabeticalByName" -> AlbumListType.ALPHABETICAL_BY_NAME;
+            case "alphabeticalByArtist" -> AlbumListType.ALPHABETICAL_BY_ARTIST;
+            case "newest" -> AlbumListType.NEWEST;
+            case "recent" -> AlbumListType.RECENT;
+            case "frequent" -> AlbumListType.FREQUENT;
+            case "random" -> AlbumListType.RANDOM;
+            case "starred" -> AlbumListType.STARRED;
+            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid album list type");
+        };
     }
 
     private static Song.Source parseSource(String source) {
