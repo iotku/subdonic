@@ -48,7 +48,8 @@ class AdminTests {
     void setUp() {
         mvc = MockMvcBuilders.webAppContextSetup(ctx).apply(springSecurity()).build();
         when(access.isBotAdmin(ADMIN)).thenReturn(true);
-        when(access.canControl(USER, GUILD)).thenReturn(true);
+        when(access.hasGuildAccess(USER, GUILD)).thenReturn(true);
+        when(access.inSameVoiceChannel(USER, GUILD)).thenReturn(true);
         bans.unban(BanList.Kind.USER, USER);
         bans.unban(BanList.Kind.GUILD, GUILD);
     }
@@ -103,13 +104,15 @@ class AdminTests {
     @Test
     void actionsAreRateLimitedPerUserButNotForAdmin() throws Exception {
         long user = 3;
-        when(access.canControl(user, GUILD)).thenReturn(true);
+        when(access.hasGuildAccess(user, GUILD)).thenReturn(true);
+        when(access.inSameVoiceChannel(user, GUILD)).thenReturn(true);
         for (int i = 0; i < 3; i++) {
             mvc.perform(post("/web/api/guilds/7/player/pause").with(as(user)).with(csrf())).andExpect(status().isOk());
         }
         mvc.perform(post("/web/api/guilds/7/player/pause").with(as(user)).with(csrf())).andExpect(status().isTooManyRequests());
         mvc.perform(get("/web/api/guilds/7/player").with(as(user))).andExpect(status().isOk()); // polling is exempt
-        when(access.canControl(ADMIN, GUILD)).thenReturn(true);
+        when(access.hasGuildAccess(ADMIN, GUILD)).thenReturn(true);
+        when(access.inSameVoiceChannel(ADMIN, GUILD)).thenReturn(true);
         for (int i = 0; i < 5; i++) {
             mvc.perform(post("/web/api/guilds/7/player/pause").with(as(ADMIN)).with(csrf())).andExpect(status().isOk());
         }

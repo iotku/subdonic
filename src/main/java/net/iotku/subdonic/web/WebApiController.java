@@ -66,12 +66,22 @@ public class WebApiController {
         return Long.parseLong(user.getName());
     }
 
-    private GuildAudioManager authorize(OAuth2User user, long guildId, String action) {
-        return authorize(user, guildId, action, null, AbuseControls.Category.ACTION);
+    private GuildAudioManager authorizeControl(OAuth2User user, long guildId, String action) {
+        return authorizeControl(user, guildId, action, null, AbuseControls.Category.ACTION);
     }
 
-    /** Ban + rate limit + guild access checks for a mutating request; every outcome is recorded in the usage log. */
-    private GuildAudioManager authorize(OAuth2User user, long guildId, String action, String detail, AbuseControls.Category cat) {
+    /** Ban + rate limit + guild access (admin or bot role) + same voice channel checks for playback/queue control. */
+    private GuildAudioManager authorizeControl(OAuth2User user, long guildId, String action, String detail, AbuseControls.Category cat) {
+        return authorize(user, guildId, action, detail, cat, true);
+    }
+
+    /** Ban + rate limit + guild access (admin or bot role) without requiring the user to already be in the bot's voice channel. */
+    private GuildAudioManager authorizeGuild(OAuth2User user, long guildId, String action, String detail, AbuseControls.Category cat) {
+        return authorize(user, guildId, action, detail, cat, false);
+    }
+
+    private GuildAudioManager authorize(OAuth2User user, long guildId, String action, String detail,
+                                        AbuseControls.Category cat, boolean requireSameVoice) {
         long uid = userId(user);
         boolean admin = access.isBotAdmin(uid);
         switch (abuse.check(uid, guildId, cat, admin)) {
@@ -85,10 +95,15 @@ public class WebApiController {
             }
             case OK -> { }
         }
-        if (!access.canControl(uid, guildId)) {
+        if (!access.hasGuildAccess(uid, guildId)) {
             log.warn("web: DENIED user={} guild={} action={}", user.getName(), guildId, action);
             UsageLog.log("web", uid, nameOf(user), guildId, "denied", action);
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "No access to this guild");
+        }
+        if (requireSameVoice && !access.inSameVoiceChannel(uid, guildId)) {
+            log.warn("web: DENIED (not in same voice channel) user={} guild={} action={}", user.getName(), guildId, action);
+            UsageLog.log("web", uid, nameOf(user), guildId, "denied", action + " (not in voice)");
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You must be in the same voice channel as the bot");
         }
         if (cat == AbuseControls.Category.VOLUME) return GuildAudioManager.of(Snowflake.of(guildId)); // slider drags: don't spam the log
         log.info("web: user={} guild={} action={}", user.getName(), guildId, action);
@@ -96,14 +111,18 @@ public class WebApiController {
         return GuildAudioManager.of(Snowflake.of(guildId));
     }
 
-    /** Read-only access check (polling): bans and access apply, rate limits and logging do not. */
+    /** Read-only access check (polling): bans and guild access apply, rate limits and logging do not. */
     private GuildAudioManager authorizeRead(OAuth2User user, long guildId) {
         long uid = userId(user);
         boolean admin = access.isBotAdmin(uid);
-        if (abuse.isBanned(uid, guildId, admin) || !access.canControl(uid, guildId)) {
+        if (abuse.isBanned(uid, guildId, admin) || !access.hasGuildAccess(uid, guildId)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         }
         return GuildAudioManager.of(Snowflake.of(guildId));
+    }
+
+    private PlayerService.PlayerState playerState(OAuth2User user, long guildId, GuildAudioManager m) {
+        return players.state(m, access.voiceStatus(userId(user), guildId));
     }
 
     @GetMapping("/me")
@@ -151,13 +170,27 @@ public class WebApiController {
 
     @GetMapping("/guilds/{guildId}/player")
     public PlayerService.PlayerState state(@AuthenticationPrincipal OAuth2User user, @PathVariable long guildId) {
-        return players.state(authorizeRead(user, guildId));
+        return playerState(user, guildId, authorizeRead(user, guildId));
+    }
+
+    /** Join the bot to the requesting user's voice channel in this guild (requires admin or designated bot role). */
+    @PostMapping("/guilds/{guildId}/player/join")
+    public PlayerService.PlayerState join(@AuthenticationPrincipal OAuth2User user, @PathVariable long guildId) {
+        GuildAudioManager m = authorizeGuild(user, guildId, "join", null, AbuseControls.Category.ACTION);
+        GuildAccess.JoinResult result = access.joinUserVoiceChannel(userId(user), guildId);
+        if (result == GuildAccess.JoinResult.NOT_IN_VOICE) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "You must be in a voice channel in this server");
+        }
+        if (result != GuildAccess.JoinResult.JOINED) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Could not join your voice channel");
+        }
+        return playerState(user, guildId, m);
     }
 
     @PostMapping("/guilds/{guildId}/player/{action:pause|resume|clear|next|previous}")
     public PlayerService.PlayerState control(@AuthenticationPrincipal OAuth2User user, @PathVariable long guildId,
                                              @PathVariable String action) {
-        GuildAudioManager m = authorize(user, guildId, action);
+        GuildAudioManager m = authorizeControl(user, guildId, action);
         switch (action) {
             case "pause" -> players.pause(m);
             case "resume" -> players.resume(m);
@@ -166,46 +199,46 @@ public class WebApiController {
             case "previous" -> players.previous(m);
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
-        return players.state(m);
+        return playerState(user, guildId, m);
     }
 
     @PostMapping("/guilds/{guildId}/player/seek")
     public PlayerService.PlayerState seek(@AuthenticationPrincipal OAuth2User user, @PathVariable long guildId,
                                           @RequestBody SeekRequest req) {
-        GuildAudioManager m = authorize(user, guildId, "seek");
+        GuildAudioManager m = authorizeControl(user, guildId, "seek");
         if (!players.seek(m, req.positionMs())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Nothing seekable is playing");
-        return players.state(m);
+        return playerState(user, guildId, m);
     }
 
     @PostMapping("/guilds/{guildId}/player/volume")
     public PlayerService.PlayerState volume(@AuthenticationPrincipal OAuth2User user, @PathVariable long guildId,
                                             @RequestBody VolumeRequest req) {
-        GuildAudioManager m = authorize(user, guildId, "volume", null, AbuseControls.Category.VOLUME);
+        GuildAudioManager m = authorizeControl(user, guildId, "volume", null, AbuseControls.Category.VOLUME);
         players.volume(m, req.volume());
-        return players.state(m);
+        return playerState(user, guildId, m);
     }
 
     @DeleteMapping("/guilds/{guildId}/queue/{uid}")
     public PlayerService.PlayerState removeFromQueue(@AuthenticationPrincipal OAuth2User user, @PathVariable long guildId,
                                                      @PathVariable String uid) {
-        GuildAudioManager m = authorize(user, guildId, "queue-remove");
+        GuildAudioManager m = authorizeControl(user, guildId, "queue-remove");
         if (!players.removeFromQueue(m, uid)) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Not in queue");
-        return players.state(m);
+        return playerState(user, guildId, m);
     }
 
     @PostMapping("/guilds/{guildId}/queue/{uid}/move")
     public PlayerService.PlayerState moveInQueue(@AuthenticationPrincipal OAuth2User user, @PathVariable long guildId,
                                                  @PathVariable String uid, @RequestBody MoveRequest req) {
-        GuildAudioManager m = authorize(user, guildId, "queue-move");
+        GuildAudioManager m = authorizeControl(user, guildId, "queue-move");
         if (!players.moveInQueue(m, uid, req.index())) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Not in queue");
-        return players.state(m);
+        return playerState(user, guildId, m);
     }
 
     @GetMapping("/guilds/{guildId}/search")
     public List<Song> search(@AuthenticationPrincipal OAuth2User user, @PathVariable long guildId, @RequestParam String q) {
         String query = q.trim();
         if (query.isEmpty() || query.length() > MAX_QUERY) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid query");
-        authorize(user, guildId, "search", query, AbuseControls.Category.SEARCH);
+        authorizeGuild(user, guildId, "search", query, AbuseControls.Category.SEARCH);
         List<Song> results = Search.search3(query).stream().limit(MAX_RESULTS).toList();
         catalog.remember(results);
         return results;
@@ -217,7 +250,7 @@ public class WebApiController {
         if (!youtube.enabled()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         String query = q.trim();
         if (query.isEmpty() || query.length() > MAX_YOUTUBE_QUERY) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid query");
-        authorize(user, guildId, "youtube-search", query, AbuseControls.Category.SEARCH);
+        authorizeGuild(user, guildId, "youtube-search", query, AbuseControls.Category.SEARCH);
         try {
             return youtube.search(query);
         } catch (YoutubeService.TooLongException e) {
@@ -235,10 +268,10 @@ public class WebApiController {
         Song.Source source = parseSource(req.source());
         if (source == Song.Source.YOUTUBE && !youtube.enabled()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         Song song = req.songId() == null ? null : catalog.find(source, req.songId()).orElse(null);
-        GuildAudioManager m = authorize(user, guildId, "queue-add",
+        GuildAudioManager m = authorizeControl(user, guildId, "queue-add",
                 song == null ? req.songId() : song.artist() + " - " + song.title(), AbuseControls.Category.ACTION);
         if (song == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Unknown song, search again");
-        PlayerService.PlayerState state = players.state(m);
+        PlayerService.PlayerState state = playerState(user, guildId, m);
         if (state.queue().size() >= abuse.maxQueue()) throw new ResponseStatusException(HttpStatus.CONFLICT, "The queue is full");
         if (!state.connected()) throw new ResponseStatusException(HttpStatus.CONFLICT, "The bot is not in a voice channel");
         players.enqueue(song, Snowflake.of(guildId));

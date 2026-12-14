@@ -27,7 +27,9 @@ public class PlayerService {
                             Song.Source source) {}
 
     public record PlayerState(boolean connected, boolean paused, TrackView nowPlaying, long positionMs,
-                              boolean seekable, int volume, int defaultVolume, boolean hasPrevious, List<TrackView> queue) {}
+                              boolean seekable, int volume, int defaultVolume, boolean hasPrevious,
+                              List<TrackView> queue, boolean inSameVoiceChannel, boolean userInVoiceChannel,
+                              String userVoiceChannelName, String botVoiceChannelName) {}
 
     /**
      * Track length in ms, or -1 if unknown. Lavaplayer only knows the length when the HTTP stream reports it
@@ -48,6 +50,11 @@ public class PlayerService {
     }
 
     public PlayerState state(GuildAudioManager m) {
+        return state(m, GuildAccess.VoiceStatus.NONE);
+    }
+
+    public PlayerState state(GuildAudioManager m, GuildAccess.VoiceStatus voice) {
+        GuildAccess.VoiceStatus vs = voice == null ? GuildAccess.VoiceStatus.NONE : voice;
         AudioPlayer player = m.getPlayer();
         AudioTrack current = player.getPlayingTrack();
         boolean connected = m.getConnection()
@@ -63,7 +70,11 @@ public class PlayerService {
                 player.getVolume(),
                 GuildAudioManager.DEFAULT_VOLUME,
                 sched.hasPrevious(),
-                sched.snapshot().stream().map(t -> view(t, sched)).toList());
+                sched.snapshot().stream().map(t -> view(t, sched)).toList(),
+                vs.inSameChannel(),
+                vs.userInVoice(),
+                vs.userChannelName(),
+                vs.botChannelName());
     }
 
     public void pause(GuildAudioManager m) { m.getPlayer().setPaused(true); }

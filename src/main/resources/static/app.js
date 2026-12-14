@@ -42,10 +42,14 @@ function setArt(img, id, source) {
 const fmtDur = ms => ms > 0 ? fmt(ms) : '\u2013:\u2013\u2013'; // -1 = length unknown
 
 function showError(e) {
-  const el = $('status'); el.hidden = false; el.textContent = 'Error: ' + e.message;
+  $('status').hidden = false;
+  $('statustext').textContent = 'Error: ' + e.message;
+  $('joinvc').hidden = true;
 }
 
 function showLogin() { $('login').hidden = false; $('app').hidden = true; $('user').hidden = true; }
+
+function canControlState(s) { return Boolean(s && s.connected && s.inSameVoiceChannel); }
 
 const SEEK_HOLD_MS = 1500;
 function render(s) {
@@ -55,24 +59,56 @@ function render(s) {
     else seekHold = null;
   }
   state = s; stateAt = performance.now();
-  $('status').hidden = s.connected;
-  if (!s.connected) $('status').textContent = 'The bot is not in a voice channel. Use !join in Discord first.';
+  const canControl = canControlState(s);
+  const status = $('status'), text = $('statustext'), joinBtn = $('joinvc');
+  if (canControl) {
+    status.hidden = true;
+    joinBtn.hidden = true;
+  } else {
+    status.hidden = false;
+    if (!s.connected) {
+      if (s.userInVoiceChannel) {
+        text.textContent = 'The bot is not in a voice channel.';
+        joinBtn.textContent = s.userVoiceChannelName ? `Join ${s.userVoiceChannelName}` : 'Join my voice channel';
+        joinBtn.hidden = false;
+      } else {
+        text.textContent = 'The bot is not in a voice channel. Join a voice channel in Discord to summon it.';
+        joinBtn.hidden = true;
+      }
+    } else {
+      const botCh = s.botVoiceChannelName ? ` (${s.botVoiceChannelName})` : '';
+      text.textContent = `You must be in the same voice channel as the bot${botCh} to control playback.`;
+      if (s.userInVoiceChannel) {
+        joinBtn.textContent = s.userVoiceChannelName ? `Move bot to ${s.userVoiceChannelName}` : 'Move bot to my voice channel';
+        joinBtn.hidden = false;
+      } else {
+        joinBtn.hidden = true;
+      }
+    }
+  }
   const np = s.nowPlaying;
   setArt($('art'), np && np.coverArt, np && np.source);
   $('title').replaceChildren(np ? np.title : 'Nothing playing');
   if (np && np.source === 'YOUTUBE') $('title').append(' ', ytBadge());
   $('meta').textContent = np ? [np.artist, np.album].filter(Boolean).join(' — ') : '';
   $('toggle').textContent = (np && !s.paused) ? '⏸' : '▶';
+  $('toggle').disabled = !canControl;
+  $('clear').disabled = !canControl;
   const known = np && np.durationMs > 0;
-  $('seek').disabled = !s.seekable || !known;
+  $('seek').disabled = !canControl || !s.seekable || !known;
   $('seek').max = known ? np.durationMs : 0;
   $('dur').textContent = np ? fmtDur(np.durationMs) : '0:00';
-  $('prev').disabled = !s.hasPrevious && !np;
-  $('next').disabled = s.queue.length === 0;
+  $('prev').disabled = !canControl || (!s.hasPrevious && !np);
+  $('next').disabled = !canControl || s.queue.length === 0;
+  $('volume').disabled = !canControl;
+  $('volreset').disabled = !canControl;
   defaultVolume = s.defaultVolume;
   if (performance.now() - volumeTouched > 1500) setVolumeUi(s.volume);
   $('qcount').textContent = s.queue.length ? `(${s.queue.length})` : '';
-  if (!dragging) renderQueue(s.queue);
+  if (!dragging) renderQueue(s.queue, canControl);
+  for (const b of $('results').querySelectorAll('button.add-song')) {
+    if (!b.dataset.added) b.disabled = !canControl;
+  }
   tick();
 }
 
@@ -82,18 +118,19 @@ function ytBadge() {
 }
 
 let dragging = null;
-function iconButton(label, title, fn) {
+function iconButton(label, title, fn, disabled) {
   const b = document.createElement('button');
-  b.className = 'icon'; b.textContent = label; b.title = title; b.setAttribute('aria-label', title); b.onclick = fn;
+  b.className = 'icon'; b.textContent = label; b.title = title; b.setAttribute('aria-label', title);
+  b.disabled = Boolean(disabled); b.onclick = fn;
   return b;
 }
 
-function renderQueue(queue) {
+function renderQueue(queue, canControl) {
   $('qempty').hidden = queue.length > 0;
   const q = $('queue'); q.replaceChildren();
   queue.forEach((t, i) => {
     const li = document.createElement('li');
-    li.draggable = true; li.dataset.uid = t.uid;
+    li.draggable = Boolean(canControl); li.dataset.uid = t.uid;
     const thumb = document.createElement('img'); thumb.className = 'thumb'; thumb.alt = ''; thumb.loading = 'lazy'; thumb.draggable = false;
     setArt(thumb, t.coverArt, t.source);
     const text = document.createElement('span'); text.className = 'grow';
@@ -103,17 +140,17 @@ function renderQueue(queue) {
     sp.textContent = ' \u2014 ' + [t.artist, t.durationMs > 0 ? fmt(t.durationMs) : null].filter(Boolean).join(' \u00b7 ');
     text.append(sp);
     li.append(thumb, text,
-      iconButton('\u25B2', 'Move up', () => send(`/queue/${t.uid}/move`, 'POST', { index: i - 1 })),
-      iconButton('\u25BC', 'Move down', () => send(`/queue/${t.uid}/move`, 'POST', { index: i + 1 })),
-      iconButton('\u2715', 'Remove', () => send(`/queue/${t.uid}`, 'DELETE')));
-    li.ondragstart = e => { dragging = t.uid; li.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.uid); };
+      iconButton('\u25B2', 'Move up', () => send(`/queue/${t.uid}/move`, 'POST', { index: i - 1 }), !canControl),
+      iconButton('\u25BC', 'Move down', () => send(`/queue/${t.uid}/move`, 'POST', { index: i + 1 }), !canControl),
+      iconButton('\u2715', 'Remove', () => send(`/queue/${t.uid}`, 'DELETE'), !canControl));
+    li.ondragstart = e => { if (!canControl) return; dragging = t.uid; li.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.uid); };
     li.ondragend = () => { dragging = null; li.classList.remove('dragging'); poll(); };
     li.ondragover = e => { if (dragging) { e.preventDefault(); li.classList.add('over'); } };
     li.ondragleave = () => li.classList.remove('over');
     li.ondrop = e => {
       e.preventDefault(); li.classList.remove('over');
       const uid = dragging; dragging = null;
-      if (uid && uid !== t.uid) send(`/queue/${uid}/move`, 'POST', { index: i });
+      if (canControl && uid && uid !== t.uid) send(`/queue/${uid}/move`, 'POST', { index: i });
     };
     q.append(li);
   });
@@ -178,14 +215,16 @@ $('searchform').onsubmit = async e => {
       small.textContent = [s.artist, yt ? null : s.album, yt && s.duration ? fmt(s.duration * 1000) : null]
         .filter(Boolean).join(' \u2014 ');
       text.append(small);
-      const add = document.createElement('button'); add.textContent = 'Add';
+      const add = document.createElement('button'); add.className = 'add-song'; add.textContent = 'Add';
+      add.disabled = !canControlState(state);
       add.onclick = async () => {
         add.disabled = true;
         try {
           await guildApi('/queue', { method: 'POST', body: JSON.stringify({ songId: s.id, source: s.source }) });
+          add.dataset.added = '1';
           add.textContent = 'Added'; setTimeout(poll, yt ? 2500 : 800); // YouTube takes longer to load
         }
-        catch (err) { add.disabled = false; showError(err); }
+        catch (err) { add.disabled = !canControlState(state); showError(err); }
       };
       li.append(thumb, text, add); list.append(li);
     }
@@ -200,6 +239,16 @@ $('source').onchange = () => {
   $('results').replaceChildren(); $('searchmsg').hidden = true;
 };
 
+$('joinvc').onclick = async () => {
+  $('joinvc').disabled = true;
+  try {
+    render(await api(`/guilds/${guildId}/player/join`, { method: 'POST' }));
+  } catch (e) {
+    showError(e);
+  } finally {
+    $('joinvc').disabled = false;
+  }
+};
 $('toggle').onclick = () => post(state && state.nowPlaying && !state.paused ? 'pause' : 'resume');
 $('clear').onclick = () => post('clear');
 $('next').onclick = () => post('next');
