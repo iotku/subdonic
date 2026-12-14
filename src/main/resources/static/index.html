@@ -22,7 +22,10 @@
   <p id="noguilds" hidden>No servers available. You need the bot role (or administrator) in a server the bot is in.</p>
 
   <section id="player" hidden>
-    <div id="status" class="status" hidden></div>
+    <div id="status" class="status" role="status" aria-live="polite" hidden>
+      <span id="statustext"></span>
+      <button id="joinvc" class="btn" type="button" hidden>Join my voice channel</button>
+    </div>
     <div class="now">
       <img id="art" class="art" alt="" hidden>
       <div class="nowtext">

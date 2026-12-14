@@ -70,8 +70,8 @@ class YoutubeWebTests {
 
     @Test
     void searchNeedsLoginAndAccessAndValidatesQuery() throws Exception {
-        when(access.canControl(42L, 8L)).thenReturn(true);
-        when(access.canControl(42L, 9L)).thenReturn(false);
+        when(access.hasGuildAccess(42L, 8L)).thenReturn(true);
+        when(access.hasGuildAccess(42L, 9L)).thenReturn(false);
         mvc.perform(get("/web/api/guilds/8/youtube/search").param("q", "song")).andExpect(status().isUnauthorized());
         mvc.perform(get("/web/api/guilds/9/youtube/search").param("q", "song").with(user("42"))).andExpect(status().isForbidden());
         mvc.perform(get("/web/api/guilds/8/youtube/search").param("q", " ").with(user("42"))).andExpect(status().isBadRequest());
@@ -83,7 +83,7 @@ class YoutubeWebTests {
 
     @Test
     void tooLongLinksAreABadRequest() throws Exception {
-        when(access.canControl(42L, 8L)).thenReturn(true);
+        when(access.hasGuildAccess(42L, 8L)).thenReturn(true);
         when(youtube.search("https://youtu.be/dQw4w9WgXcQ"))
                 .thenThrow(new YoutubeService.TooLongException("Videos longer than 60 minutes can't be queued"));
         mvc.perform(get("/web/api/guilds/8/youtube/search").param("q", "https://youtu.be/dQw4w9WgXcQ").with(user("42")))
@@ -93,7 +93,7 @@ class YoutubeWebTests {
 
     @Test
     void searchReturnsVideos() throws Exception {
-        when(access.canControl(42L, 8L)).thenReturn(true);
+        when(access.hasGuildAccess(42L, 8L)).thenReturn(true);
         when(youtube.search("song")).thenReturn(List.of(video("dQw4w9WgXcQ")));
         mvc.perform(get("/web/api/guilds/8/youtube/search").param("q", "song").with(user("42")))
                 .andExpect(status().isOk())
@@ -103,7 +103,8 @@ class YoutubeWebTests {
 
     @Test
     void addRejectsVideosNotFromASearchAndUnknownSources() throws Exception {
-        when(access.canControl(42L, 8L)).thenReturn(true);
+        when(access.hasGuildAccess(42L, 8L)).thenReturn(true);
+        when(access.inSameVoiceChannel(42L, 8L)).thenReturn(true);
         mvc.perform(post("/web/api/guilds/8/queue").with(user("42")).with(csrf())
                         .contentType("application/json").content("{\"songId\":\"aaaaaaaaaaa\",\"source\":\"youtube\"}"))
                 .andExpect(status().isNotFound());
@@ -115,7 +116,8 @@ class YoutubeWebTests {
 
     @Test
     void youtubeAndSubsonicIdsDoNotMix() throws Exception {
-        when(access.canControl(42L, 8L)).thenReturn(true);
+        when(access.hasGuildAccess(42L, 8L)).thenReturn(true);
+        when(access.inSameVoiceChannel(42L, 8L)).thenReturn(true);
         catalog.remember(List.of(video("bbbbbbbbbbb")));
         // Known as a YouTube video, so not addable as a Subsonic song
         mvc.perform(post("/web/api/guilds/8/queue").with(user("42")).with(csrf())
@@ -125,7 +127,8 @@ class YoutubeWebTests {
 
     @Test
     void addNeedsCsrf() throws Exception {
-        when(access.canControl(42L, 8L)).thenReturn(true);
+        when(access.hasGuildAccess(42L, 8L)).thenReturn(true);
+        when(access.inSameVoiceChannel(42L, 8L)).thenReturn(true);
         mvc.perform(post("/web/api/guilds/8/queue").with(user("42"))
                         .contentType("application/json").content("{\"songId\":\"bbbbbbbbbbb\",\"source\":\"youtube\"}"))
                 .andExpect(status().isForbidden());
