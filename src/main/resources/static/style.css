@@ -70,12 +70,17 @@ select { font:inherit; padding:.3rem; border-radius:6px; border:1px solid var(--
 .chip { font-size:.9rem; padding:.3rem .65rem; border-radius:999px; }
 .album-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(132px,1fr)); gap:.7rem; margin-top:.4rem; }
 .album-grid.compact { grid-template-columns:repeat(auto-fill,minmax(120px,1fr)); }
-.album-card { display:flex; flex-direction:column; text-align:left; padding:.45rem; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--fg); cursor:pointer; }
+.album-card { display:flex; flex-direction:column; text-align:left; padding:.45rem; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--fg); }
 .album-card:hover { border-color:var(--accent); }
+.album-open { display:flex; flex-direction:column; text-align:left; border:0; background:none; padding:0; color:inherit; width:100%; border-radius:6px; }
+.album-open:hover { border-color:transparent; }
 .album-art { width:100%; aspect-ratio:1; object-fit:cover; border-radius:6px; background:var(--card); margin-bottom:.35rem; }
 .album-art.placeholder { display:flex; align-items:center; justify-content:center; color:var(--muted); font-size:1.5rem; }
-.album-title { font-weight:600; font-size:.88rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.album-title { font-weight:600; font-size:.88rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; width:100%; }
 .album-sub { color:var(--muted); font-size:.78rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.album-artist { padding:0; color:var(--muted); font-size:inherit; max-width:100%; overflow:hidden; text-overflow:ellipsis; vertical-align:bottom; }
+.album-artist:hover, .detail-artist:hover { color:var(--accent); text-decoration:underline; }
+.detail-artist { padding:0; font-size:inherit; vertical-align:baseline; }
 .az-bar { display:flex; flex-wrap:wrap; gap:.2rem; margin-bottom:.5rem; }
 .az-bar button { padding:.15rem .4rem; font-size:.78rem; min-width:1.6rem; border-radius:6px; }
 .index-heading { font-size:.8rem; font-weight:700; color:var(--muted); margin:.75rem 0 .25rem; padding-bottom:.15rem; border-bottom:1px solid var(--line); }
