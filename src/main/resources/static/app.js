@@ -117,7 +117,7 @@ function ytBadge() {
   return b;
 }
 
-let dragging = null;
+let dragging = null, lastQueueKey = null;
 function iconButton(label, title, fn, disabled) {
   const b = document.createElement('button');
   b.className = 'icon'; b.textContent = label; b.title = title; b.setAttribute('aria-label', title);
@@ -126,6 +126,9 @@ function iconButton(label, title, fn, disabled) {
 }
 
 function renderQueue(queue, canControl) {
+  const key = JSON.stringify([Boolean(canControl), queue.map(t => [t.uid, t.title, t.artist, t.durationMs, t.coverArt, t.source])]);
+  if (key === lastQueueKey) return;
+  lastQueueKey = key;
   $('qempty').hidden = queue.length > 0;
   const q = $('queue'); q.replaceChildren();
   queue.forEach((t, i) => {
@@ -172,7 +175,7 @@ async function poll() {
 }
 
 function selectGuild(id) {
-  guildId = id; state = null;
+  guildId = id; state = null; lastQueueKey = null;
   for (const b of $('guilds').children) b.classList.toggle('active', b.dataset.id === id);
   $('player').hidden = false;
   resetBrowserForGuild();
@@ -207,19 +210,43 @@ const SEARCH_PAGE_SIZE = 30;
 const SEARCH_ALBUM_PAGE_SIZE = 10;
 const ALBUM_PAGE_SIZE = 40;
 let activeTab = 'search';
-let navStack = []; // [{label, open: fn}]
+let navStack = []; // [{type: 'artist'|'album'|'dir', id, label}]
+let detailReqId = 0;
 let searchQuery = '', searchOffset = 0, searchAlbumOffset = 0;
 let artistsCache = null; // List<ArtistIndex>
 let albumsOffset = 0, albumsLoaded = false, albumSearchQuery = '', albumSearchTimer = null;
 let foldersCache = null, folderIndexesCache = new Map();
 
+function navHash(tab, stack) {
+  if (!stack.length) return '#' + tab;
+  const top = stack[stack.length - 1];
+  return `#${tab}/${top.type}/${encodeURIComponent(top.id)}`;
+}
+
+function pushNavState(replace) {
+  const snapshot = { tab: activeTab, stack: navStack.map(c => ({ type: c.type, id: c.id, label: c.label })) };
+  const url = navHash(snapshot.tab, snapshot.stack);
+  if (replace) history.replaceState(snapshot, '', url);
+  else history.pushState(snapshot, '', url);
+}
+
+function openCrumb(crumb, opts) {
+  if (crumb.type === 'artist') openArtist(crumb.id, crumb.label, opts);
+  else if (crumb.type === 'album') openAlbum(crumb.id, crumb.label, opts);
+  else if (crumb.type === 'dir') openDirectory(crumb.id, crumb.label, opts);
+}
+
 function resetBrowserForGuild() {
   navStack = [];
   $('pane-detail').hidden = true;
-  showTab(activeTab);
+  showTab(activeTab, { push: false });
+  pushNavState(true);
 }
 
-function showTab(tab) {
+function showTab(tab, opts = {}) {
+  detailReqId++;
+  const push = opts.push !== false;
+  const changed = activeTab !== tab || navStack.length > 0;
   activeTab = tab;
   navStack = [];
   $('pane-detail').hidden = true;
@@ -231,6 +258,7 @@ function showTab(tab) {
   for (const name of ['search', 'artists', 'albums', 'folders', 'youtube']) {
     $('pane-' + name).hidden = name !== tab;
   }
+  if (push && changed) pushNavState(false);
   if (tab === 'artists' && !artistsCache) loadArtists();
   if (tab === 'albums' && !albumsLoaded) loadAlbums(true);
   if (tab === 'folders' && !foldersCache) loadFolders();
@@ -239,6 +267,28 @@ function showTab(tab) {
 for (const b of document.querySelectorAll('.tabs .tab')) {
   b.onclick = () => showTab(b.dataset.tab);
 }
+
+window.addEventListener('popstate', e => {
+  if (!guildId) return;
+  const st = e.state;
+  if (!st || !st.tab) {
+    showTab('search', { push: false });
+    return;
+  }
+  const stack = Array.isArray(st.stack) ? st.stack : [];
+  if (!stack.length) {
+    showTab(st.tab, { push: false });
+    return;
+  }
+  activeTab = st.tab;
+  for (const b of document.querySelectorAll('.tabs .tab')) {
+    const on = b.dataset.tab === activeTab;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  }
+  navStack = stack.slice(0, -1);
+  openCrumb(stack[stack.length - 1], { push: false });
+});
 
 function renderBreadcrumbs() {
   const nav = $('breadcrumbs');
@@ -257,22 +307,26 @@ function renderBreadcrumbs() {
       nav.append(cur);
     } else {
       const btn = document.createElement('button'); btn.type = 'button'; btn.textContent = crumb.label;
-      btn.onclick = () => { navStack = navStack.slice(0, i); crumb.open(); };
+      btn.onclick = () => { navStack = navStack.slice(0, i); openCrumb(crumb); };
       nav.append(btn);
     }
   });
 }
 
-function openDetailPane(crumb) {
+function openDetailPane(crumb, opts = {}) {
+  const reqId = ++detailReqId;
+  const push = opts.push !== false;
   for (const name of ['search', 'artists', 'albums', 'folders', 'youtube']) {
     $('pane-' + name).hidden = true;
   }
   navStack.push(crumb);
+  if (push) pushNavState(false);
   renderBreadcrumbs();
   $('pane-detail').hidden = false;
   $('detail-body').replaceChildren();
   $('detail-msg').hidden = false;
   $('detail-msg').textContent = 'Loading\u2026';
+  return reqId;
 }
 
 function makeSongRow(s, opts = {}) {
@@ -362,10 +416,11 @@ function makeQueueAllButton(songs) {
   return btn;
 }
 
-async function openArtist(artistId, label) {
-  openDetailPane({ label, open: () => openArtist(artistId, label) });
+async function openArtist(artistId, label, opts) {
+  const reqId = openDetailPane({ type: 'artist', id: artistId, label }, opts);
   try {
     const artist = await guildApi('/library/artists/' + encodeURIComponent(artistId));
+    if (reqId !== detailReqId) return;
     $('detail-msg').hidden = true;
     const body = $('detail-body');
     const hdr = document.createElement('div'); hdr.className = 'detail-header';
@@ -394,10 +449,11 @@ async function openArtist(artistId, label) {
   }
 }
 
-async function openAlbum(albumId, label) {
-  openDetailPane({ label, open: () => openAlbum(albumId, label) });
+async function openAlbum(albumId, label, opts) {
+  const reqId = openDetailPane({ type: 'album', id: albumId, label }, opts);
   try {
     const album = await guildApi('/library/albums/' + encodeURIComponent(albumId));
+    if (reqId !== detailReqId) return;
     $('detail-msg').hidden = true;
     const body = $('detail-body');
     const hdr = document.createElement('div'); hdr.className = 'detail-header';
@@ -428,10 +484,11 @@ async function openAlbum(albumId, label) {
   }
 }
 
-async function openDirectory(dirId, label) {
-  openDetailPane({ label, open: () => openDirectory(dirId, label) });
+async function openDirectory(dirId, label, opts) {
+  const reqId = openDetailPane({ type: 'dir', id: dirId, label }, opts);
   try {
     const dir = await guildApi('/library/directories/' + encodeURIComponent(dirId));
+    if (reqId !== detailReqId) return;
     $('detail-msg').hidden = true;
     const body = $('detail-body');
     const hdr = document.createElement('div'); hdr.className = 'detail-header';
