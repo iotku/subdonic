@@ -204,12 +204,13 @@ async function start() {
 
 // ---- Library browser & search ----
 const SEARCH_PAGE_SIZE = 30;
+const SEARCH_ALBUM_PAGE_SIZE = 10;
 const ALBUM_PAGE_SIZE = 40;
 let activeTab = 'search';
 let navStack = []; // [{label, open: fn}]
-let searchQuery = '', searchOffset = 0;
+let searchQuery = '', searchOffset = 0, searchAlbumOffset = 0;
 let artistsCache = null; // List<ArtistIndex>
-let albumsOffset = 0, albumsLoaded = false;
+let albumsOffset = 0, albumsLoaded = false, albumSearchQuery = '', albumSearchTimer = null;
 let foldersCache = null, folderIndexesCache = new Map();
 
 function resetBrowserForGuild() {
@@ -468,23 +469,30 @@ async function openDirectory(dirId, label) {
 }
 
 // Search tab (rich paginated search)
-async function runLibrarySearch(append) {
+async function runLibrarySearch(mode) { // 'initial' | 'more-songs' | 'more-albums'
   const msg = $('searchmsg');
-  if (!append) {
+  if (mode === 'initial') {
     searchOffset = 0;
+    searchAlbumOffset = 0;
     msg.hidden = false; msg.textContent = 'Searching\u2026';
     $('search-artists-wrap').hidden = true; $('search-artists').replaceChildren();
     $('search-albums-wrap').hidden = true; $('search-albums').replaceChildren();
+    $('search-albums-more').hidden = true;
     $('search-songs-wrap').hidden = true; $('results').replaceChildren();
     $('search-more').hidden = true;
-  } else {
+  } else if (mode === 'more-songs') {
     $('search-more').disabled = true;
+  } else if (mode === 'more-albums') {
+    $('search-albums-more').disabled = true;
   }
   try {
-    const url = `/library/search?q=${encodeURIComponent(searchQuery)}&songOffset=${searchOffset}&songCount=${SEARCH_PAGE_SIZE}`
-      + (append ? '&artistCount=0&albumCount=0' : '&artistCount=10&albumCount=10');
-    const res = await guildApi(url);
-    if (!append) {
+    const params = mode === 'initial'
+      ? `songOffset=0&songCount=${SEARCH_PAGE_SIZE}&artistCount=10&albumCount=${SEARCH_ALBUM_PAGE_SIZE}&albumOffset=0`
+      : mode === 'more-songs'
+        ? `songOffset=${searchOffset}&songCount=${SEARCH_PAGE_SIZE}&artistCount=0&albumCount=0`
+        : `songOffset=0&songCount=0&artistCount=0&albumCount=${SEARCH_ALBUM_PAGE_SIZE}&albumOffset=${searchAlbumOffset}`;
+    const res = await guildApi(`/library/search?q=${encodeURIComponent(searchQuery)}&${params}`);
+    if (mode === 'initial') {
       const any = res.artists.length || res.albums.length || res.songs.length;
       msg.hidden = Boolean(any);
       msg.textContent = 'No results.';
@@ -497,31 +505,40 @@ async function runLibrarySearch(append) {
           $('search-artists').append(btn);
         }
       }
+    }
+    if (mode === 'initial' || mode === 'more-albums') {
       if (res.albums.length) {
         $('search-albums-wrap').hidden = false;
         for (const a of res.albums) $('search-albums').append(makeAlbumCard(a));
+        searchAlbumOffset += res.albums.length;
       }
+      $('search-albums-more').hidden = !res.hasMoreAlbums;
+      $('search-albums-more').disabled = false;
     }
-    if (res.songs.length) {
-      $('search-songs-wrap').hidden = false;
-      for (const s of res.songs) $('results').append(makeSongRow(s));
-      searchOffset += res.songs.length;
+    if (mode === 'initial' || mode === 'more-songs') {
+      if (res.songs.length) {
+        $('search-songs-wrap').hidden = false;
+        for (const s of res.songs) $('results').append(makeSongRow(s));
+        searchOffset += res.songs.length;
+      }
+      $('search-more').hidden = !res.hasMoreSongs;
+      $('search-more').disabled = false;
     }
-    $('search-more').hidden = !res.hasMoreSongs;
-    $('search-more').disabled = false;
   } catch (err) {
     msg.hidden = false;
     msg.textContent = 'Search failed: ' + err.message;
     $('search-more').disabled = false;
+    $('search-albums-more').disabled = false;
   }
 }
 
 $('searchform').onsubmit = e => {
   e.preventDefault();
   searchQuery = $('q').value.trim();
-  if (searchQuery) runLibrarySearch(false);
+  if (searchQuery) runLibrarySearch('initial');
 };
-$('search-more').onclick = () => runLibrarySearch(true);
+$('search-more').onclick = () => runLibrarySearch('more-songs');
+$('search-albums-more').onclick = () => runLibrarySearch('more-albums');
 
 // Artists tab
 async function loadArtists() {
@@ -576,27 +593,39 @@ $('artist-filter').oninput = e => renderArtists(e.target.value);
 
 // Albums tab
 async function loadAlbums(reset) {
+  const q = albumSearchQuery;
   const type = $('album-sort').value;
-  $('album-refresh').hidden = type !== 'random';
+  $('album-sort').disabled = Boolean(q);
+  $('album-refresh').hidden = Boolean(q) || type !== 'random';
   const msg = $('albums-msg');
   if (reset) {
     albumsOffset = 0;
     $('albums-grid').replaceChildren();
     $('albums-more').hidden = true;
-    msg.hidden = false; msg.textContent = 'Loading albums\u2026';
+    msg.hidden = false; msg.textContent = q ? 'Searching albums\u2026' : 'Loading albums\u2026';
   } else {
     $('albums-more').disabled = true;
   }
   try {
-    const albums = await guildApi(`/library/albums?type=${encodeURIComponent(type)}&size=${ALBUM_PAGE_SIZE}&offset=${albumsOffset}`);
+    let albums, hasMore;
+    if (q) {
+      const res = await guildApi(`/library/search?q=${encodeURIComponent(q)}&songCount=0&artistCount=0&albumCount=${ALBUM_PAGE_SIZE}&albumOffset=${albumsOffset}`);
+      if (albumSearchQuery !== q) return; // superseded by newer keystroke
+      albums = res.albums;
+      hasMore = res.hasMoreAlbums;
+    } else {
+      albums = await guildApi(`/library/albums?type=${encodeURIComponent(type)}&size=${ALBUM_PAGE_SIZE}&offset=${albumsOffset}`);
+      if (albumSearchQuery !== '') return;
+      hasMore = type !== 'random' && albums.length >= ALBUM_PAGE_SIZE;
+    }
     albumsLoaded = true;
     if (reset) {
       msg.hidden = albums.length > 0;
-      msg.textContent = 'No albums found.';
+      msg.textContent = q ? 'No matching albums.' : 'No albums found.';
     }
     for (const a of albums) $('albums-grid').append(makeAlbumCard(a));
     albumsOffset += albums.length;
-    $('albums-more').hidden = type === 'random' || albums.length < ALBUM_PAGE_SIZE;
+    $('albums-more').hidden = !hasMore;
     $('albums-more').disabled = false;
   } catch (err) {
     msg.hidden = false;
@@ -607,6 +636,23 @@ async function loadAlbums(reset) {
 $('album-sort').onchange = () => loadAlbums(true);
 $('album-refresh').onclick = () => loadAlbums(true);
 $('albums-more').onclick = () => loadAlbums(false);
+$('album-search').oninput = e => {
+  clearTimeout(albumSearchTimer);
+  const next = e.target.value.trim();
+  albumSearchTimer = setTimeout(() => {
+    if (next === albumSearchQuery) return;
+    albumSearchQuery = next;
+    loadAlbums(true);
+  }, next ? 300 : 0);
+};
+$('album-search').onkeydown = e => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    clearTimeout(albumSearchTimer);
+    albumSearchQuery = e.target.value.trim();
+    loadAlbums(true);
+  }
+};
 
 // Folders tab
 async function loadFolders() {

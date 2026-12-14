@@ -80,27 +80,32 @@ public class SubsonicService {
     }
 
     /**
-     * Full ID3 search returning matching artists, albums, and a paginated slice of songs.
+     * Full ID3 search returning matching artists, paginated albums, and paginated songs.
      */
     public LibraryDtos.SearchResults search3Full(String query, int songCount, int songOffset,
-                                                 int artistCount, int albumCount) {
+                                                 int artistCount, int albumCount, int albumOffset) {
         String cleaned = query.replace(" - ", " ");
         SearchParams sp = SearchParams.create()
-                .songCount(songCount + 1) // request one extra to detect whether more songs exist
+                .songCount(songCount > 0 ? songCount + 1 : 0) // request one extra to detect whether more exist
                 .songOffset(songOffset)
                 .artistCount(artistCount)
-                .albumCount(albumCount);
+                .albumCount(albumCount > 0 ? albumCount + 1 : 0)
+                .albumOffset(albumOffset);
         SearchResult3 res = subsonic.searching().search3(cleaned, sp);
 
-        List<LibraryDtos.ArtistSummary> artists = res.getArtists().stream()
-                .map(this::toArtistSummary)
-                .toList();
-        List<LibraryDtos.AlbumSummary> albums = res.getAlbums().stream()
+        List<LibraryDtos.ArtistSummary> artists = artistCount > 0
+                ? res.getArtists().stream().limit(artistCount).map(this::toArtistSummary).toList()
+                : List.of();
+
+        List<AlbumID3> rawAlbums = albumCount > 0 ? res.getAlbums() : List.of();
+        boolean hasMoreAlbums = albumCount > 0 && rawAlbums.size() > albumCount;
+        List<LibraryDtos.AlbumSummary> albums = rawAlbums.stream()
+                .limit(albumCount)
                 .map(this::toAlbumSummary)
                 .toList();
 
-        List<Child> rawSongs = res.getSongs();
-        boolean hasMore = rawSongs.size() > songCount;
+        List<Child> rawSongs = songCount > 0 ? res.getSongs() : List.of();
+        boolean hasMoreSongs = songCount > 0 && rawSongs.size() > songCount;
         List<Song> songs = rawSongs.stream()
                 .limit(songCount)
                 .filter(c -> !Boolean.TRUE.equals(c.isVideo()))
@@ -108,7 +113,10 @@ public class SubsonicService {
                 .filter(SubsonicFilter.taglessSong)
                 .toList();
 
-        return new LibraryDtos.SearchResults(artists, albums, songs, songOffset, songCount, hasMore);
+        return new LibraryDtos.SearchResults(
+                artists, albums, songs,
+                songOffset, songCount, hasMoreSongs,
+                albumOffset, albumCount, hasMoreAlbums);
     }
 
     /** A-Z index of all artists in the library (ID3). */

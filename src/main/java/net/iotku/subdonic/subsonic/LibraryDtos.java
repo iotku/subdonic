@@ -32,5 +32,6 @@ public final class LibraryDtos {
                                   List<DirectoryEntry> directories, List<Song> songs) {}
 
     public record SearchResults(List<ArtistSummary> artists, List<AlbumSummary> albums, List<Song> songs,
-                                int songOffset, int songCount, boolean hasMoreSongs) {}
+                                int songOffset, int songCount, boolean hasMoreSongs,
+                                int albumOffset, int albumCount, boolean hasMoreAlbums) {}
 }

@@ -77,6 +77,7 @@
         <div id="search-albums-wrap" hidden>
           <h3 class="subhead">Albums</h3>
           <div id="search-albums" class="album-grid compact"></div>
+          <div class="pager"><button type="button" id="search-albums-more" hidden>Load more albums</button></div>
         </div>
         <div id="search-songs-wrap" hidden>
           <h3 class="subhead">Songs</h3>
@@ -96,6 +97,7 @@
 
       <div id="pane-albums" class="tab-pane" role="tabpanel" hidden>
         <div class="toolbar">
+          <input id="album-search" type="search" maxlength="100" placeholder="Search albums…" aria-label="Search albums">
           <select id="album-sort" aria-label="Sort albums">
             <option value="alphabeticalByName">Alphabetical</option>
             <option value="alphabeticalByArtist">By Artist</option>

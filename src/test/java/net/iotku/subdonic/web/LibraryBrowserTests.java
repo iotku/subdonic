@@ -111,8 +111,10 @@ class LibraryBrowserTests {
         when(subsonic.getMusicFolders()).thenReturn(List.of(new LibraryDtos.MusicFolderInfo(1, "Music")));
         when(subsonic.getIndexes(1)).thenReturn(List.of(new LibraryDtos.FolderIndex("L", List.of(new LibraryDtos.DirectoryEntry("dir-1", "Lemon Demon", true, null)))));
         when(subsonic.getMusicDirectory("dir-1")).thenReturn(new LibraryDtos.DirectoryDetail("dir-1", null, "Lemon Demon", List.of(), List.of(song2)));
-        when(subsonic.search3Full("lemon", 2, 0, 10, 10)).thenReturn(
-                new LibraryDtos.SearchResults(List.of(artist), List.of(album), List.of(song1, song2), 0, 2, true));
+        when(subsonic.search3Full("lemon", 2, 0, 10, 10, 0)).thenReturn(
+                new LibraryDtos.SearchResults(List.of(artist), List.of(album), List.of(song1, song2), 0, 2, true, 0, 10, false));
+        when(subsonic.search3Full("spirit", 0, 0, 0, 40, 0)).thenReturn(
+                new LibraryDtos.SearchResults(List.of(), List.of(album), List.of(), 0, 0, false, 0, 40, true));
 
         mvc.perform(get("/web/api/guilds/7/library/artists").with(user("42")))
                 .andExpect(status().isOk())
@@ -148,7 +150,19 @@ class LibraryBrowserTests {
                 .andExpect(jsonPath("$.artists[0].id").value("ar-1"))
                 .andExpect(jsonPath("$.albums[0].id").value("al-1"))
                 .andExpect(jsonPath("$.songs.length()").value(2))
-                .andExpect(jsonPath("$.hasMoreSongs").value(true));
+                .andExpect(jsonPath("$.hasMoreSongs").value(true))
+                .andExpect(jsonPath("$.hasMoreAlbums").value(false));
+
+        mvc.perform(get("/web/api/guilds/7/library/search")
+                        .param("q", "spirit")
+                        .param("songCount", "0")
+                        .param("artistCount", "0")
+                        .param("albumCount", "40")
+                        .param("albumOffset", "0")
+                        .with(user("42")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.albums[0].id").value("al-1"))
+                .andExpect(jsonPath("$.hasMoreAlbums").value(true));
     }
 
     @Test

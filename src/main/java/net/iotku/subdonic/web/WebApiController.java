@@ -255,7 +255,7 @@ public class WebApiController {
         return results;
     }
 
-    /** Rich ID3 search returning matching artists, albums, and paginated songs. */
+    /** Rich ID3 search returning matching artists, paginated albums, and paginated songs. */
     @GetMapping("/guilds/{guildId}/library/search")
     public LibraryDtos.SearchResults librarySearch(
             @AuthenticationPrincipal OAuth2User user,
@@ -264,20 +264,23 @@ public class WebApiController {
             @RequestParam(defaultValue = "0") int songOffset,
             @RequestParam(defaultValue = "30") int songCount,
             @RequestParam(defaultValue = "10") int artistCount,
-            @RequestParam(defaultValue = "10") int albumCount) {
+            @RequestParam(defaultValue = "10") int albumCount,
+            @RequestParam(defaultValue = "0") int albumOffset) {
         String query = q.trim();
         if (query.isEmpty() || query.length() > MAX_QUERY) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid query");
         }
-        int safeOffset = Math.max(0, songOffset);
-        int safeSongCount = Math.max(1, Math.min(songCount, MAX_PAGE_SIZE));
+        int safeSongOffset = Math.max(0, songOffset);
+        int safeSongCount = Math.max(0, Math.min(songCount, MAX_PAGE_SIZE));
         int safeArtistCount = Math.max(0, Math.min(artistCount, 30));
-        int safeAlbumCount = Math.max(0, Math.min(albumCount, 30));
+        int safeAlbumCount = Math.max(0, Math.min(albumCount, MAX_PAGE_SIZE));
+        int safeAlbumOffset = Math.max(0, albumOffset);
+        boolean firstPage = safeSongOffset == 0 && safeAlbumOffset == 0;
         authorizeGuild(user, guildId, "search", query,
-                safeOffset == 0 ? AbuseControls.Category.SEARCH : AbuseControls.Category.BROWSE);
+                firstPage ? AbuseControls.Category.SEARCH : AbuseControls.Category.BROWSE);
         try {
             LibraryDtos.SearchResults results = subsonic.search3Full(
-                    query, safeSongCount, safeOffset, safeArtistCount, safeAlbumCount);
+                    query, safeSongCount, safeSongOffset, safeArtistCount, safeAlbumCount, safeAlbumOffset);
             catalog.remember(results.songs());
             return results;
         } catch (RuntimeException e) {
