@@ -21,7 +21,7 @@ button.link { border:0; background:none; color:var(--accent); padding:0 .25rem; 
 .vol { margin-left:auto; display:flex; gap:.4rem; align-items:center; color:var(--muted); }
 #queue { margin:0; padding-left:1.6rem; } #queue li { padding:.3rem 0; border-bottom:1px solid var(--line); } #queue li span { color:var(--muted); }
 
-#queue li { display:flex; align-items:center; gap:.5rem; } #queue li .grow { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+#queue li { display:flex; align-items:center; gap:.5rem; min-height:42px; } #queue li .grow { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; }
 #queue li[draggable=true] { cursor:grab; } #queue li.dragging { opacity:.4; } #queue li.over { border-top:2px solid var(--accent); }
 #queue { list-style-position:inside; padding-left:0; }
 .icon { padding:.1rem .5rem; font-size:.85rem; min-width:0; }
